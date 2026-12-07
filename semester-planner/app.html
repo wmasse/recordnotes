@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semester Planner</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#dashboard"><img src="icons/icon48.png" alt="" width="22" height="22">Semester</a>
+  <nav class="nav" aria-label="Main" id="nav"></nav>
+  <div class="top-right">
+    <span class="sync-status" id="syncStatus"></span>
+    <button class="btn ghost-dark" data-act="sync" id="syncBtn" type="button">Sync now</button>
+    <select class="sem-select" id="semSelect" aria-label="Semester" data-chg="viewSemester"></select>
+  </div>
+</header>
+<div class="banner" id="banner" hidden></div>
+<main id="view" tabindex="-1"></main>
+<dialog id="dlg"><div id="dlgBody"></div></dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

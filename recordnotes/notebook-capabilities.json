@@ -1,0 +1,10 @@
+{
+  "contract": "0.2.96",
+  "capabilities": {
+    "db": {},
+    "dictation": {},
+    "downloads": {},
+    "sample": { "images": true },
+    "user": {}
+  }
+}

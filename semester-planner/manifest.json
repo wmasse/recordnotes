@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "Semester Planner",
+  "version": "1.2.0",
+  "description": "Pulls assignments from Moodle and course websites into one planner with classes, to-dos and gym.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Open Semester Planner",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "storage",
+    "alarms",
+    "notifications",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://wesmoodle.wesleyan.edu/*",
+    "https://owaprod-pub.wesleyan.edu/*",
+    "https://*.wesleyan.edu/*",
+    "https://docs.google.com/*",
+    "https://api.anthropic.com/*",
+    "https://claude.ai/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://claude.ai/*",
+        "https://*.claude.ai/*",
+        "https://*.claudeusercontent.com/*"
+      ],
+      "js": [
+        "src/rn-content.js"
+      ],
+      "all_frames": true,
+      "match_origin_as_fallback": true,
+      "run_at": "document_start"
+    }
+  ]
+}

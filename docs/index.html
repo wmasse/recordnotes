@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RecordNotes + Semester Planner</title>
+<meta name="description" content="Lecture notes that write themselves, and a semester planner that knows what's in them.">
+<meta property="og:title" content="RecordNotes + Semester Planner">
+<meta property="og:description" content="Lecture notes that write themselves, and a semester planner that knows what's in them.">
+<meta property="og:image" content="cover.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --navy:#14213D; --navy-2:#22335C; --ink:#1B2236; --muted:#5A6378; --line:#DDE2EC; --paper:#F7F8FB;
+    --blue:#2B59C3; --teal:#0E8A7B; --violet:#6A4FE0; --red:#C42D45; --amber:#C2700F;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;color:var(--ink);background:var(--paper)}
+  a{color:var(--blue)}
+  header{background:linear-gradient(180deg,var(--navy-2),var(--navy));color:#fff}
+  .wrap{max-width:1040px;margin:0 auto;padding:0 24px}
+  nav{display:flex;justify-content:space-between;align-items:center;padding:18px 0;font-weight:600}
+  nav a{color:#fff;text-decoration:none;opacity:.85}
+  nav a:hover{opacity:1}
+  .hero{display:grid;grid-template-columns:1fr 400px;gap:48px;align-items:center;padding:28px 0 56px}
+  h1{font-size:44px;line-height:1.1;margin:0 0 16px;font-weight:600;letter-spacing:-.01em}
+  .lede{font-size:19px;color:#D6DCEA;margin:0 0 28px;max-width:34em}
+  .btns{display:flex;gap:12px;flex-wrap:wrap}
+  .btn{display:inline-block;padding:11px 18px;border-radius:4px;font-weight:600;text-decoration:none}
+  .btn.main{background:#fff;color:var(--navy)}
+  .btn.alt{color:#fff;border:1px solid rgba(255,255,255,.4)}
+  video{width:100%;aspect-ratio:4/5;border-radius:6px;background:#000;display:block;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+  main section{padding:56px 0;border-bottom:1px solid var(--line)}
+  h2{font-size:28px;margin:0 0 24px;font-weight:600}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:6px;padding:20px}
+  .card h3{margin:0 0 8px;font-size:17px}
+  .card p{margin:0;color:var(--muted)}
+  .card:nth-child(3n+1) h3{color:var(--teal)} .card:nth-child(3n+2) h3{color:var(--violet)} .card:nth-child(3n) h3{color:var(--red)}
+  ol{padding-left:22px;margin:0} ol li{margin:0 0 10px}
+  code{font:500 14px "IBM Plex Mono",monospace;background:#EAEEF6;padding:2px 6px;border-radius:4px}
+  pre{background:var(--navy);color:#E8ECF5;padding:16px 18px;border-radius:6px;overflow:auto;font:500 14px/1.5 "IBM Plex Mono",monospace}
+  footer{padding:32px 0 48px;color:var(--muted);font-size:14px}
+  @media (max-width:860px){
+    .hero{grid-template-columns:1fr;gap:32px} .hero video{max-width:420px;margin:0 auto}
+    .grid{grid-template-columns:1fr} h1{font-size:34px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <nav><span>RecordNotes</span><a href="https://github.com/wmasse/recordnotes">GitHub</a></nav>
+    <div class="hero">
+      <div>
+        <h1>Lecture notes that write themselves, and a planner that knows what's in them.</h1>
+        <p class="lede">RecordNotes turns each lecture into organized notes while you listen. Semester Planner puts every assignment in one place, and shows the notes that help with each one.</p>
+        <div class="btns">
+          <a class="btn main" href="https://github.com/wmasse/recordnotes#setting-it-up">Set it up on your Mac</a>
+          <a class="btn alt" href="https://github.com/wmasse/recordnotes">See the code</a>
+        </div>
+      </div>
+      <video src="recordnotes.mp4" poster="cover.jpg" controls playsinline preload="metadata"></video>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section>
+    <h2>In class</h2>
+    <div class="grid">
+      <div class="card"><h3>Notes as it listens</h3><p>Press Start listening and Claude writes organized notes in sections, with class colors and shaded key terms.</p></div>
+      <div class="card"><h3>What's on the exam</h3><p>Anything the professor says will be on the exam gets a highlighter, and collects into study guides.</p></div>
+      <div class="card"><h3>Never records silence</h3><p>If listening stops or the mic hears nothing, it alerts you on the Mac and texts you.</p></div>
+      <div class="card"><h3>Fix and explain</h3><p>Explain, diagram or correct any note. It remembers the fix. Add a photo of the board, or ask what you missed.</p></div>
+      <div class="card"><h3>Homework links</h3><p>Each lecture lists the assignments it helps with, and jumps to the right section.</p></div>
+      <div class="card"><h3>PDFs, filed</h3><p>After class you get a summary and a PDF in that class's folder.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Across the semester</h2>
+    <div class="grid">
+      <div class="card"><h3>Every assignment</h3><p>Semester Planner pulls assignments from Moodle and course websites into one dashboard.</p></div>
+      <div class="card"><h3>Your week</h3><p>Classes, gym and deadlines on one calendar, with export to Google or Apple Calendar.</p></div>
+      <div class="card"><h3>Linked both ways</h3><p>Deadlines said in class reach the planner, and a class reminder starts your notes.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Set it up</h2>
+    <ol>
+      <li>Clone the repo: <code>git clone https://github.com/wmasse/recordnotes.git</code></li>
+      <li>Publish <code>recordnotes/lecture-notebook.html</code> as your own artifact on claude.ai.</li>
+      <li>Run <code>./setup.sh</code> with that artifact's link to build and install the Mac app.</li>
+      <li>Optionally, load <code>semester-planner</code> in Chrome and link the two.</li>
+    </ol>
+    <p>The full steps are in the <a href="https://github.com/wmasse/recordnotes#setting-it-up">README</a>.</p>
+  </section>
+</main>
+
+<footer class="wrap">RecordNotes + Semester Planner · Mac and Chrome · Notes by Claude</footer>
+</body>
+</html>

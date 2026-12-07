@@ -1,0 +1,6 @@
+.DS_Store
+recordnotes/build/
+# Written by setup.sh: your own notebook link
+recordnotes/notebook-url.txt
+recordnotes/bridge/extension/rn-config.json
+semester-planner/rn-config.json
