@@ -6,7 +6,7 @@ import { load } from './src/store.js';
 import { htmlToText } from './src/sync.js';
 import { lectureHelp, lecturesFor } from './src/bridge.js';
 import { getGuide, putGuide } from './src/library.js';
-import { ask, b64, pdfBlock, fmt, esc, claudeReady } from './src/ai.js';
+import { ask, b64, pdfBlock, fmt, esc, claudeReady, subscriptionStatus, setupCard, setupNeeded } from './src/ai.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -300,6 +300,7 @@ function renderBuild() {
       <div class="card-head"><h2>Make a step-by-step guide</h2></div>
       <p class="lead" style="margin:0">Claude reads this assignment and writes a simple guide that follows the handout: every step says what you’re doing, why, exactly how, and what you should see. You can tick steps off, link your work so Claude can check it, and ask about any step.</p>
       ${c?.aiPolicy ? `<div class="card-sub"><b>${esc(c.code)} AI rules:</b> ${esc(c.aiPolicy)} The guide follows them: it explains and walks you through the work, but won’t write graded answers.</div>` : ''}
+      <div id="claudeSetup">${setupCard(cst)}</div>
       ${hasKey ? '' : `<div class="status warn"><div class="grow"><b>Claude isn’t reachable.</b> Guides run on your Claude subscription through Claude Code on this Mac. Open this from the planner’s Chrome extension with RecordNotes installed.</div><a class="btn sm" href="app.html#settings" target="_blank">Open Settings</a></div>`}
     </section>
 
@@ -324,7 +325,7 @@ function renderBuild() {
       <div id="workBox" class="work"><div class="work-st"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn sm" data-act="linkWork">Link my work so far</button><button class="btn sm link" id="forgetBtn" data-act="forgetWork" hidden>Forget</button><button id="checkBtn" hidden></button></div><input type="file" id="workPick" multiple hidden data-chg="workPick"></div>
       <label class="field">Anything Claude should know?<textarea id="buildNote" rows="2" placeholder="e.g. I already finished part 1. I use VS Code.">${esc($('#buildNote')?.value || '')}</textarea></label>
     </section>
-    <div style="display:flex;justify-content:flex-end;gap:8px">${G?.data ? '<button class="btn" data-act="cancelRebuild">Back to the guide</button>' : ''}<button class="btn primary" data-act="build" ${hasKey ? '' : 'disabled'}>${G?.data ? 'Rebuild the guide' : 'Make the guide'}</button></div>`;
+    <div style="display:flex;justify-content:flex-end;gap:8px">${G?.data ? '<button class="btn" data-act="cancelRebuild">Back to the guide</button>' : ''}<button class="btn primary" data-act="build" ${hasKey && !setupNeeded(cst) ? '' : 'disabled'}>${G?.data ? 'Rebuild the guide' : 'Make the guide'}</button></div>`;
   renderWork();
 }
 
@@ -479,8 +480,18 @@ const ACT = {
   linkWork: () => linkWork(),
   forgetWork: async () => { await setHandles([]); G.work = []; await save(); renderWork(); },
   ask: (el) => askStep(el.dataset.id, el),
-  check: (el) => check(el)
+  check: (el) => check(el),
+  copyCmd: (el) => { navigator.clipboard.writeText(el.dataset.cmd).then(() => toast('Copied. Paste it in Terminal.'), () => toast(el.dataset.cmd)); },
+  checkClaude: async () => { cst = await subscriptionStatus(); showSetup(); toast(setupNeeded(cst) ? 'Not connected yet: follow the step shown.' : 'Claude is connected to your subscription.'); }
 };
+
+// Claude's setup state (your subscription through Claude Code). Shown on the build screen without re-rendering it,
+// so a pasted handout isn't lost.
+let cst = null;
+function showSetup() {
+  const box = $('#claudeSetup'); if (box) box.innerHTML = setupCard(cst);
+  const b = $('[data-act="build"]'); if (b && claudeReady()) b.disabled = !!setupNeeded(cst);
+}
 document.addEventListener('click', (e) => { const el = e.target.closest('[data-act]'); if (el && ACT[el.dataset.act]) { e.preventDefault(); ACT[el.dataset.act](el, e); } });
 document.addEventListener('change', async (e) => {
   const el = e.target, k = el.dataset.chg;
@@ -506,6 +517,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKe
   if (G?.data) { if (G.building) { G.building = false; await save(); } render(); if (location.hash) document.querySelector(location.hash)?.scrollIntoView(); return; }
   G = G || { itemId, done: {}, qa: {} };
   renderBuild();
+  if (claudeReady()) subscriptionStatus().then((st) => { cst = st; showSetup(); });
   found = await findHandout();
   renderBuild();
 })();

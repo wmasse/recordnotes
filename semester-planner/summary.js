@@ -2,14 +2,14 @@
 import { load } from './src/store.js';
 import { getArchive, onLibraryChange } from './src/library.js';
 import { writeSummary, recordSemester } from './src/archive.js';
-import { fmt, esc, claudeReady } from './src/ai.js';
+import { fmt, esc, claudeReady, subscriptionStatus, setupCard, setupNeeded } from './src/ai.js';
 import { openFile } from './src/bridge.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const q = new URLSearchParams(location.search);
 const semId = q.get('sem');
-let S = null, A = null, progress = null, busy = false;
+let S = null, A = null, progress = null, busy = false, cst = null;   // cst: Claude setup state (your subscription through Claude Code)
 
 const fmtDay = (d) => d ? new Date(d.length === 10 ? d + 'T12:00' : d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
 const fmtShort = (d) => d ? new Date(d.length === 10 ? d + 'T12:00' : d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
@@ -28,6 +28,7 @@ function applyTheme() {
 function statusBar() {
   const total = A.courses.length, written = A.courses.filter((c) => c.ai).length;
   if (busy && progress) return `<div class="status"><div class="spin" aria-hidden="true"></div><div class="grow"><b>Claude is writing your summary</b> (using your Claude subscription). ${progress[0]} of ${progress[1]} parts done. Classes appear below as they finish; you can leave this tab open and keep working.<div class="bar lg" style="margin-top:8px"><i style="width:${(progress[0] / progress[1]) * 100}%;background:var(--accent)"></i></div></div></div>`;
+  if (written < total && setupNeeded(cst)) return `<div class="card-sub" style="margin-bottom:8px"><b>The record of every class is below.</b> For Claude to also write each class’s summary, finish this one step:</div>${setupCard(cst)}`;
   if (!claudeReady() && written < total) return `<div class="status warn"><div class="grow"><b>The record of every class is below.</b> To have Claude also write a detailed summary of each class (topics in order, exams, how you did, what to keep), check Settings → Claude, then come back and click Write summary.</div><a class="btn sm" href="app.html#settings" target="_blank">Open Settings</a><button class="btn sm primary" data-act="write">Write summary</button></div>`;
   if (A.status === 'error') return `<div class="status bad"><div class="grow"><b>The summary stopped partway (${written} of ${total} classes written).</b> ${esc(A.error)}</div><button class="btn sm primary" data-act="write">Continue writing</button></div>`;
   if (written < total) return `<div class="status"><div class="grow">${written} of ${total} classes have a written summary.</div><button class="btn sm primary" data-act="write">${written ? 'Continue writing' : 'Write summary'}</button></div>`;
@@ -86,6 +87,7 @@ async function write() {
   if (busy) return;
   S = await load();
   if (!claudeReady()) { toast('Claude isn’t reachable: see Settings → Claude.'); return; }
+  cst = await subscriptionStatus(); if (setupNeeded(cst)) { render(); toast('Claude isn’t set up yet: follow the step shown.'); return; }
   busy = true; progress = [A.courses.filter((c) => c.ai).length, A.courses.length + 1]; render();
   try { await writeSummary(semId, async (n, t) => { progress = [n, t]; A = await getArchive(semId); render(); }); toast('Summary written'); }
   catch (e) { toast('The summary stopped: ' + e.message); }
@@ -119,6 +121,8 @@ document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act;
   if (act === 'write') write();
+  if (act === 'copyCmd') navigator.clipboard.writeText(el.dataset.cmd).then(() => toast('Copied. Paste it in Terminal.'), () => toast(el.dataset.cmd));
+  if (act === 'checkClaude') { cst = await subscriptionStatus(); render(); toast(setupNeeded(cst) ? 'Not connected yet: follow the step shown.' : 'Claude is connected. Click Write summary.'); }
   if (act === 'pdf') { const r = await openFile(el.dataset.path); if (!r.ok) toast('Couldn’t open that PDF: ' + (r.error || 'RecordNotes isn’t reachable')); }
   if (act === 'rerecord') {
     if (busy) return;
@@ -139,7 +143,8 @@ onLibraryChange(async () => { if (!busy) { A = await getArchive(semId); render()
   S = await load(); applyTheme();
   A = semId ? await getArchive(semId) : null;
   render();
-  if (A && q.get('write') === '1' && claudeReady() && A.courses.some((c) => !c.ai)) {
+  if (claudeReady()) { cst = await subscriptionStatus(); render(); }
+  if (A && q.get('write') === '1' && claudeReady() && !setupNeeded(cst) && A.courses.some((c) => !c.ai)) {
     history.replaceState(null, '', `?sem=${encodeURIComponent(semId)}`);
     write();
   }

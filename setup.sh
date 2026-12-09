@@ -32,6 +32,29 @@ echo "Notebook: https://claude.ai/artifact/${ids[0]}"
 
 ./recordnotes/build-app.sh
 
+# Claude Code: Semester Planner's guides, semester summaries and course-site reading run on your Claude subscription
+# through it (no API key). Offer to install it and sign it in; skip quietly if it's already set up.
+CLAUDE=""
+for c in "$(command -v claude 2>/dev/null || true)" "$HOME/.local/bin/claude" /opt/homebrew/bin/claude /usr/local/bin/claude; do
+  if [ -n "$c" ] && [ -x "$c" ]; then CLAUDE="$c"; break; fi
+done
+claude_ok() { "$CLAUDE" auth status 2>/dev/null | grep -q '"loggedIn": true' && ! "$CLAUDE" auth status 2>/dev/null | grep -qi '"authMethod": "console'; }
+ask() { local a; [ -t 0 ] || return 1; read -r -p "$1 [Y/n] " a; [[ ! "$a" =~ ^[Nn] ]]; }
+echo
+if [ -n "$CLAUDE" ] && claude_ok; then
+  echo "Claude Code is installed and signed in to your Claude account. Planner guides and summaries are ready."
+else
+  echo "Semester Planner's guides and summaries run on your Claude subscription through Claude Code (no API key)."
+  if [ -z "$CLAUDE" ] && ask "Install Claude Code now?"; then
+    curl -fsSL https://claude.ai/install.sh | bash && CLAUDE="$HOME/.local/bin/claude"
+  fi
+  if [ -n "$CLAUDE" ] && [ -x "$CLAUDE" ] && ! claude_ok && ask "Sign Claude Code in to your Claude account now? (opens your browser)"; then
+    "$CLAUDE" auth login --claudeai || true
+  fi
+  if [ -n "$CLAUDE" ] && [ -x "$CLAUDE" ] && claude_ok; then echo "Claude Code is signed in. Planner guides and summaries are ready."
+  else echo "Skipped for now. Later, run ./setup.sh again, or the planner shows you the one command to run."; fi
+fi
+
 cat <<EOF
 
 RecordNotes is installed. Next:

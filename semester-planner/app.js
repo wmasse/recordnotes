@@ -1,6 +1,6 @@
 import { load, save, erase, onExternalChange, uid, isExtension } from './src/store.js';
 import { runSync, fetchMoodle, wesmapsLookup, termCode, courseCode } from './src/sync.js';
-import { subscriptionStatus, SIGNIN_HELP } from './src/ai.js';
+import { subscriptionStatus, setupCard } from './src/ai.js';
 import { buildICS } from './src/ics.js';
 import { linkMap, lecturesFor, pdfsFor, missedClasses, launchFor, openNotes, openFile, revealFile, guessCourse, lectureHelp } from './src/bridge.js';
 import { guideIndex, archiveIndex, onLibraryChange } from './src/library.js';
@@ -82,6 +82,8 @@ async function boot() {
   render();
   if (isExtension && (!S.sync.last || Date.now() - new Date(S.sync.last) > 30 * 60000)) doSync(true);
   if (isExtension) chrome.runtime.sendMessage({ type: 'bridge' }).catch(() => {});
+  // Is Claude (your subscription, through Claude Code) ready? If not, the dashboard and Settings show how to set it up.
+  if (isExtension) subscriptionStatus().then((st) => { ui.claude = st; if (!$('#dlg').open) render(); });
 }
 
 // Which assignments have guides, and which semesters have summaries (see src/library.js).
@@ -252,9 +254,9 @@ function claudeLine() {
   const c = ui.claude;
   if (!c) return 'Not checked yet';
   if (c.checking) return 'Checking…';
-  if (c.error) return esc(c.error);
-  if (!c.installed) return 'Claude Code isn’t installed. Get it at claude.com/claude-code';
-  if (!c.signedIn) return `Not signed in. ${esc(SIGNIN_HELP)}`;
+  if (c.error) return 'Can’t reach RecordNotes';
+  if (!c.installed) return 'Claude Code not installed';
+  if (!c.signedIn) return 'Not signed in';
   return '<span style="color:var(--ok, #2e7d32)">Connected</span>';
 }
 
@@ -443,6 +445,7 @@ VIEWS.dashboard = () => {
     </div>
   </div>
   ${overdue.filter((i) => i.flag).map((i) => `<div class="card" style="flex-direction:row;align-items:center;gap:12px;border-color:var(--bad);background:var(--bad-soft)"><span class="flag" style="flex:1">${tag(course(i.courseId))} ${esc(i.title)}: ${esc(i.flag)}</span><button class="btn sm" data-act="openItem" data-id="${i.id}">Open</button></div>`).join('')}
+  ${S.settings.hideClaudeSetup ? '' : setupCard(ui.claude).replace('</div><button class="btn sm" data-act="checkClaude">Check again</button></div>', '</div><button class="btn sm" data-act="checkClaude">Check again</button><button class="btn sm" data-act="hideClaudeSetup">Not now</button></div>')}
   <section class="grid-courses" aria-label="Courses">${cards || '<div class="empty">No courses yet. Sync with Moodle or add a course on the Classes page.</div>'}</section>
   <div class="row">
     <section class="card" style="flex:1 1 300px" aria-labelledby="today-h">
@@ -714,6 +717,7 @@ VIEWS.settings = () => {
     `)}
     ${sec('claude', 'Claude', `
       ${row('Your Claude subscription', 'Guides, semester summaries and course-site reading run on your Claude plan through Claude Code on this Mac. No API key and nothing extra to pay; it counts toward your plan’s usage limits.', `<span class="meta">${claudeLine()}</span><button class="btn sm" data-act="checkClaude">Check</button>`)}
+      ${setupCard(ui.claude)}
       ${row('Read course websites with Claude', 'Claude pulls exact due dates and steps from each course site. Only pages that changed are re-read. Off, or when Claude can’t be reached, the app scans pages for dates and asks you to review what it finds.', tog('settings.claudeSites'))}
     `)}
     ${sec('semesters', 'Semesters', `
@@ -1057,7 +1061,9 @@ const ACT = {
     } catch (e) { box.innerHTML = `<div class="empty">Couldn’t reach Moodle: ${esc(e.message)}</div>`; }
     el.disabled = false;
   },
-  checkClaude: async (el) => { el.disabled = true; ui.claude = { checking: true }; render(); ui.claude = await subscriptionStatus(); render(); toast(ui.claude.signedIn ? 'Claude is connected to your subscription.' : 'Claude isn’t connected yet: see Settings → Claude.'); },
+  copyCmd: (el) => { navigator.clipboard.writeText(el.dataset.cmd).then(() => toast('Copied. Paste it in Terminal.'), () => toast(el.dataset.cmd)); },
+  hideClaudeSetup: () => { commit((st) => { st.settings.hideClaudeSetup = true; }); toast('Hidden. Settings → Claude has the setup anytime.'); },
+  checkClaude: async (el) => { el.disabled = true; ui.claude = { checking: true }; render(); ui.claude = await subscriptionStatus(); render(); toast(ui.claude.signedIn ? 'Claude is connected to your subscription.' : 'Not connected yet: follow the step shown.'); },
   testNotify: () => { if (isExtension) chrome.runtime.sendMessage({ type: 'testNotify' }); else toast('Notifications work once installed as a Chrome extension.'); },
   exportJson: () => download(`semester-planner-backup-${ymd(new Date())}.json`, JSON.stringify(S, null, 2), 'application/json'),
   eraseAll: () => confirmDialog('Erase all data?', 'This deletes every semester, assignment, to-do and workout from this browser. Export a backup first if you might want it back.', 'Erase everything', async () => { await erase(); S = await load(); lastJSON = JSON.stringify(S); location.hash = '#dashboard'; render(); })

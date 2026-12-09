@@ -22,6 +22,25 @@ export function subscriptionStatus() {
 }
 
 export const SIGNIN_HELP = 'In Terminal, run: claude auth login --claudeai';
+
+/**
+ * What's missing before Claude can run, for a setup card: null when ready, else { title, text, cmd? }.
+ * `st` is subscriptionStatus()'s answer.
+ */
+export function setupNeeded(st) {
+  if (!st || st.checking) return null;
+  if (st.error) return { title: 'Open RecordNotes once', text: st.error };
+  if (!st.installed) return { title: 'Install Claude Code', text: 'Guides, summaries and course-site reading run on your Claude subscription through Claude Code (no API key, nothing extra to pay). Paste this in Terminal, then sign in with the command it shows (claude auth login --claudeai).', cmd: 'curl -fsSL https://claude.ai/install.sh | bash' };
+  if (!st.signedIn) return { title: 'Sign Claude Code in to your Claude account', text: 'Guides, summaries and course-site reading run on your Claude subscription. Paste this in Terminal; it opens your browser to sign in.', cmd: 'claude auth login --claudeai' };
+  return null;
+}
+
+/** The setup card's HTML (empty when ready). Buttons use data-act="copyCmd" (data-cmd) and data-act="checkClaude". */
+export function setupCard(st) {
+  const n = setupNeeded(st);
+  if (!n) return '';
+  return `<div class="status warn claude-setup"><div class="grow"><b>${esc(n.title)}</b> ${esc(n.text)}${n.cmd ? `<div class="setup-cmd"><code>${esc(n.cmd)}</code><button class="btn sm" data-act="copyCmd" data-cmd="${esc(n.cmd)}">Copy</button></div>` : ''}</div><button class="btn sm" data-act="checkClaude">Check again</button></div>`;
+}
 const ERRORS = {
   signin: `Claude Code on this Mac isn’t signed in to your Claude account. ${SIGNIN_HELP} (then try again).`,
   noclaude: 'Claude Code isn’t installed on this Mac. Install it from claude.com/claude-code, sign in with your Claude account, then try again.',

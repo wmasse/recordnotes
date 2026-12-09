@@ -56,9 +56,10 @@ The button shows your progress (for example "Guide 4/12") once a guide exists.
 
 Guides, semester summaries and reading course websites use your Claude plan, not a paid API key. The planner asks the RecordNotes helper on your Mac, which runs Claude Code (`claude -p`) signed in with your Claude account, and streams the answer back. Same model (Claude Opus 5.5), same prompts and files; it counts toward your plan's usage limits.
 
-Setup, once:
-1. Install Claude Code from [claude.com/claude-code](https://claude.com/claude-code).
-2. Sign in with your Claude account: in Terminal, run `claude auth login --claudeai`.
+Setup, once: RecordNotes' `setup.sh` offers to install Claude Code and sign it in for you. If you skipped that, the
+dashboard shows a card with the one command to paste in Terminal and a **Check again** button:
+1. Install Claude Code: `curl -fsSL https://claude.ai/install.sh | bash` (or see [claude.com/claude-code](https://claude.com/claude-code)).
+2. Sign in with your Claude account: `claude auth login --claudeai`.
 3. Have RecordNotes installed (it provides the helper). Settings → Claude → **Check** should say Connected.
 
 If you hit your plan's usage limit, the planner says so; try again after it resets. Course sites fall back to the date scan meanwhile.

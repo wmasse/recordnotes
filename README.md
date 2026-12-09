@@ -33,7 +33,8 @@ reminder starts your notes, and the planner shows which lectures have notes.
 You need:
 - a Mac with Google Chrome
 - Apple's command line tools (to build the app): run `xcode-select --install` in Terminal if you don't have them
-- a Claude account (the notebook runs as your own artifact on claude.ai and uses your Claude plan)
+- a Claude account (the notebook runs as your own artifact on claude.ai, and the planner's guides and summaries run
+  through Claude Code; both use your Claude plan, with no API key or extra cost)
 
 Setup takes about 15 minutes.
 
@@ -66,7 +67,10 @@ and your user id. Copy the link it gives you: it looks like `https://claude.ai/a
 ./setup.sh https://claude.ai/artifact/YOUR-LINK
 ```
 
-This saves your link, builds `RecordNotes.app`, installs it in `/Applications`, and adds it to the Dock.
+This saves your link, builds `RecordNotes.app`, installs it in `/Applications`, and adds it to the Dock. It then
+offers to install [Claude Code](https://claude.com/claude-code) and sign it in to your Claude account (press Enter
+twice; your browser opens to sign in). The planner's guides and summaries use it. If it's already set up, it just
+says so.
 
 ### 4. Open RecordNotes
 
@@ -84,9 +88,9 @@ This saves your link, builds `RecordNotes.app`, installs it in `/Applications`, 
 1. In your everyday Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and choose
    the `semester-planner` folder.
 2. Pin it and open it from the toolbar. Sign in to Moodle in Chrome, then click **Sync now**.
-   Assignment guides, semester summaries and course-site reading run on your Claude subscription, not an API key:
-   install [Claude Code](https://claude.com/claude-code) and sign in with `claude auth login --claudeai`. Then
-   planner Settings → Claude → **Check** should say Connected.
+   Assignment guides, semester summaries and course-site reading run on your Claude subscription through Claude Code
+   (set up by `setup.sh`). If anything is missing, the planner's dashboard shows a card with the one command to paste
+   in Terminal and a **Check again** button.
 3. Quit RecordNotes and open it again, so it allows the planner to talk to it.
 4. Link the notebook: right-click RecordNotes in the Dock, choose **Link with Semester Planner…**, and follow the steps.
    Chrome only allows this by hand: with the RecordNotes window in front, Window → Extensions, turn on Developer mode,
