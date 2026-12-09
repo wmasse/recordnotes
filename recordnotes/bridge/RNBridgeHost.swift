@@ -6,7 +6,7 @@
 //   notebook.json  what the notebook publishes (classes, and per lecture: summary, to-dos, exam mentions, tasks)
 //   pending.json   "start notes for this class", left by a planner reminder for the notebook to pick up
 //   imports/*.json voice memos RecordNotes transcribed from its inbox, waiting for the notebook to turn into notes
-// and full backups of your notes in ~/Library/Application Support/RecordNotes/backups/ (see writeBackup).
+// and the newest full backup of your notes in ~/Library/Application Support/RecordNotes/backups/ (see writeBackup).
 // and it lists the PDFs the filer made in ~/Desktop/School/<Class>/Notes.
 //
 // Requests: {op: "ping" | "get" | "putPlanner" | "putNotebook" | "open" | "launch" | "takePending" | "imports" | "doneImport", ...}
@@ -115,46 +115,37 @@ func listImports() -> [[String: Any]] {
 }
 
 // MARK: - Full backups of your notes
-// Once a day the notebook sends everything it has saved in your claude.ai account: every lecture with its transcript,
-// your classes (the index) and imported course materials. Each day gets its own file, notebook-YYYY-MM-DD.json.
-// A copy with fewer lectures never replaces a fuller one from the same day (it gets a timestamped name instead), and
-// old copies are thinned out, never all removed: the newest 30, plus the newest of each earlier month.
+// Each time a lecture is finished, the notebook sends everything saved in your claude.ai account: every lecture with
+// its transcript, your classes (the index) and imported course materials. It's written as a new file, and then each
+// older backup is deleted, but only if the new one still has every lecture the old one had (or you deleted that
+// lecture on purpose). So you keep one current copy, and a bad or partial copy can never cost you a lecture.
 
 let backupsDir = support.appendingPathComponent("backups")
 
-func lectureCount(_ url: URL) -> Int {
-    guard let d = try? Data(contentsOf: url), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return -1 }
-    return (j["lectures"] as? [Any])?.count ?? -1
+func lectureIds(_ j: [String: Any]) -> Set<String> {
+    Set((j["lectures"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
 }
 
 func writeBackup(_ b: [String: Any]) -> [String: Any] {
-    guard let lectures = b["lectures"] as? [Any], JSONSerialization.isValidJSONObject(b),
+    guard b["lectures"] is [Any], JSONSerialization.isValidJSONObject(b),
           let data = try? JSONSerialization.data(withJSONObject: b, options: [.sortedKeys]) else { return ["ok": false, "error": "bad backup"] }
     let fm = FileManager.default
     try? fm.createDirectory(at: backupsDir, withIntermediateDirectories: true)
-    let day = DateFormatter(); day.dateFormat = "yyyy-MM-dd"; day.locale = Locale(identifier: "en_US_POSIX")
     let stamp = DateFormatter(); stamp.dateFormat = "yyyy-MM-dd-HHmmss"; stamp.locale = Locale(identifier: "en_US_POSIX")
-    var target = backupsDir.appendingPathComponent("notebook-\(day.string(from: Date())).json")
-    if fm.fileExists(atPath: target.path), lectureCount(target) > lectures.count {
-        target = backupsDir.appendingPathComponent("notebook-\(stamp.string(from: Date())).json")
-    }
+    let target = backupsDir.appendingPathComponent("notebook-\(stamp.string(from: Date())).json")
     guard (try? data.write(to: target, options: .atomic)) != nil else { return ["ok": false, "error": "couldn't write the backup"] }
-    pruneBackups()
-    return ["ok": true, "backup": true, "file": target.lastPathComponent, "lectures": lectures.count, "bytes": data.count]
-}
-
-func pruneBackups() {
-    let fm = FileManager.default
-    let files = ((try? fm.contentsOfDirectory(at: backupsDir, includingPropertiesForKeys: nil)) ?? [])
-        .filter { $0.lastPathComponent.hasPrefix("notebook-") && $0.pathExtension == "json" }
-        .sorted { $0.lastPathComponent > $1.lastPathComponent }          // newest first (names start with the date)
-    guard files.count > 30 else { return }
-    let month = { (f: URL) in String(f.lastPathComponent.dropFirst("notebook-".count).prefix(7)) }   // yyyy-MM
-    var monthsKept = Set(files.prefix(30).map(month))
-    for f in files.dropFirst(30) {
-        if monthsKept.insert(month(f)).inserted { continue }                  // keep the newest copy of each older month
-        try? fm.removeItem(at: f)
+    // Delete older backups that the new one fully covers.
+    let newIds = lectureIds(b)
+    let deleted = Set(((b["index"] as? [String: Any])?["deleted"] as? [String]) ?? [])
+    var removed = 0, kept: [String] = []
+    let others = ((try? fm.contentsOfDirectory(at: backupsDir, includingPropertiesForKeys: nil)) ?? [])
+        .filter { $0.lastPathComponent.hasPrefix("notebook-") && $0.pathExtension == "json" && $0 != target }
+    for f in others {
+        guard let d = try? Data(contentsOf: f), let old = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }  // unreadable: leave it
+        if lectureIds(old).subtracting(newIds).subtracting(deleted).isEmpty { try? fm.removeItem(at: f); removed += 1 }
+        else { kept.append(f.lastPathComponent) }
     }
+    return ["ok": true, "backup": true, "file": target.lastPathComponent, "lectures": newIds.count, "bytes": data.count, "removed": removed, "kept": kept]
 }
 
 // MARK: - Merging what the notebook sends

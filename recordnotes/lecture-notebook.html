@@ -1216,24 +1216,33 @@ async function takePending(){
   }
 }
 // A full copy of your notes on this Mac: every lecture with its transcript, your classes and imported materials.
-// RecordNotes saves it in ~/Library/Application Support/RecordNotes/backups, one file a day, so your notes survive
-// anything that happens to the copy in your claude.ai account, and can move with you to another app.
-async function backupAll(force){
-  if (!bridgeOk || !ROOT) return;
-  if (!force && Date.now() - (+lsGet(LK + '-lastBackup') || 0) < 20 * 3600000) return;
-  if (!force && recLec && dstate === 'listening') return;   // not mid-class; the next check catches up
-  flush();
-  const lectures = [], missing = [];
-  for (const e of IDX.lectures.filter(x => !arr(IDX.deleted).includes(x.id))){
-    try { const raw = await withTimeout(Store.loadLecture(e.id), 20000); if (raw) lectures.push(raw); else missing.push(e.id); }
-    catch (err) { missing.push(e.id); }
-  }
-  if (missing.length > lectures.length) return;   // the account isn't answering well: try again later
-  await loadMaterials();
-  const materials = {}; for (const [k, v] of MATERIALS) if (v.length) materials[k] = v;
-  const r = await BR.call({op: 'putNotebook', backup: {v: 1, at: new Date().toISOString(), index: IDX, lectures, missing, materials}}, 120000);
-  if (r && r.ok && r.backup) lsSet(LK + '-lastBackup', Date.now());
-  return r;
+// It's made each time a lecture is finished (its PDF saved to School › Class › Notes). RecordNotes keeps only the newest
+// copy, in ~/Library/Application Support/RecordNotes/backups, and deletes an older one only when the new copy has
+// every lecture it had, so your notes survive anything that happens to your claude.ai account.
+let backupWanted = !!lsGet(LK + '-backupWanted'), backupGen = 0, backupBusy = false;
+function backupSoon(){ backupWanted = true; backupGen++; lsSet(LK + '-backupWanted', true); setTimeout(() => backupAll(), 5000); }
+async function backupAll(){
+  if (!bridgeOk || !ROOT || backupBusy) return;
+  if (!backupWanted && lsGet(LK + '-lastBackup')) return;   // nothing finished since the last copy
+  if (recLec && dstate === 'listening') return;            // not mid-class: it runs once you stop
+  backupBusy = true; const gen = backupGen;
+  try {
+    flush();
+    const lectures = [], missing = [];
+    for (const e of IDX.lectures.filter(x => !arr(IDX.deleted).includes(x.id))){
+      try { const raw = await withTimeout(Store.loadLecture(e.id), 20000); if (raw) lectures.push(raw); else missing.push(e.id); }
+      catch (err) { missing.push(e.id); }
+    }
+    if (missing.length > lectures.length) return;   // the account isn't answering well: the next check tries again
+    await loadMaterials();
+    const materials = {}; for (const [k, v] of MATERIALS) if (v.length) materials[k] = v;
+    const r = await BR.call({op: 'putNotebook', backup: {v: 1, at: new Date().toISOString(), index: IDX, lectures, missing, materials}}, 120000);
+    if (r && r.ok && r.backup){
+      lsSet(LK + '-lastBackup', Date.now());
+      if (gen === backupGen){ backupWanted = false; lsSet(LK + '-backupWanted', false); }   // another lecture finished meanwhile: go again
+    }
+    return r;
+  } finally { backupBusy = false; }
 }
 async function bridgeBoot(){
   if (!BR.present()) return;
@@ -1258,9 +1267,10 @@ async function bridgeBoot(){
     }
     shareNow();
   }, 15000);
-  // Back up everything once a day (checked a minute after opening, then every 3 hours).
+  // Back up after each finished lecture (and once on first use). Checked every 10 minutes too, so a backup
+  // that had to wait for a recording to stop, or for the page to reopen, still happens.
   setTimeout(() => backupAll(), 60000);
-  setInterval(() => backupAll(), 3 * 3600000);
+  setInterval(() => backupAll(), 10 * 60000);
 }
 
 /* ---------- rendering ---------- */
@@ -2878,7 +2888,7 @@ async function fileDay(classId, date, open, kind){
   }
   if (!lecs.length) return;
   const base = `RecordNotes__${safeName(c.name)}__${date}` + (kind === 'full' ? '__full' : '') + (open ? '__open' : '');
-  const mark = () => { if (kind === 'notes') lecs.forEach(l => { l.filedRev = l.rev || 0; save(l, false, true); }); };
+  const mark = () => { if (kind === 'notes'){ lecs.forEach(l => { l.filedRev = l.rev || 0; save(l, false, true); }); backupSoon(); } };
   Prog.start(kind === 'full' ? `Full explanation PDF for ${c.name}` : `PDF for ${c.name}`);
   try {
     // The bar: rewriting takes most of it (0–70%), tidying the transcript the next part (70–92%), then saving.
