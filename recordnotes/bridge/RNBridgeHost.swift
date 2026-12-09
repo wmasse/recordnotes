@@ -6,6 +6,7 @@
 //   notebook.json  what the notebook publishes (classes, and per lecture: summary, to-dos, exam mentions, tasks)
 //   pending.json   "start notes for this class", left by a planner reminder for the notebook to pick up
 //   imports/*.json voice memos RecordNotes transcribed from its inbox, waiting for the notebook to turn into notes
+// and full backups of your notes in ~/Library/Application Support/RecordNotes/backups/ (see writeBackup).
 // and it lists the PDFs the filer made in ~/Desktop/School/<Class>/Notes.
 //
 // Requests: {op: "ping" | "get" | "putPlanner" | "putNotebook" | "open" | "launch" | "takePending" | "imports" | "doneImport", ...}
@@ -113,6 +114,49 @@ func listImports() -> [[String: Any]] {
     return out.sorted { ($0["at"] as? String ?? "") < ($1["at"] as? String ?? "") }
 }
 
+// MARK: - Full backups of your notes
+// Once a day the notebook sends everything it has saved in your claude.ai account: every lecture with its transcript,
+// your classes (the index) and imported course materials. Each day gets its own file, notebook-YYYY-MM-DD.json.
+// A copy with fewer lectures never replaces a fuller one from the same day (it gets a timestamped name instead), and
+// old copies are thinned out, never all removed: the newest 30, plus the newest of each earlier month.
+
+let backupsDir = support.appendingPathComponent("backups")
+
+func lectureCount(_ url: URL) -> Int {
+    guard let d = try? Data(contentsOf: url), let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return -1 }
+    return (j["lectures"] as? [Any])?.count ?? -1
+}
+
+func writeBackup(_ b: [String: Any]) -> [String: Any] {
+    guard let lectures = b["lectures"] as? [Any], JSONSerialization.isValidJSONObject(b),
+          let data = try? JSONSerialization.data(withJSONObject: b, options: [.sortedKeys]) else { return ["ok": false, "error": "bad backup"] }
+    let fm = FileManager.default
+    try? fm.createDirectory(at: backupsDir, withIntermediateDirectories: true)
+    let day = DateFormatter(); day.dateFormat = "yyyy-MM-dd"; day.locale = Locale(identifier: "en_US_POSIX")
+    let stamp = DateFormatter(); stamp.dateFormat = "yyyy-MM-dd-HHmmss"; stamp.locale = Locale(identifier: "en_US_POSIX")
+    var target = backupsDir.appendingPathComponent("notebook-\(day.string(from: Date())).json")
+    if fm.fileExists(atPath: target.path), lectureCount(target) > lectures.count {
+        target = backupsDir.appendingPathComponent("notebook-\(stamp.string(from: Date())).json")
+    }
+    guard (try? data.write(to: target, options: .atomic)) != nil else { return ["ok": false, "error": "couldn't write the backup"] }
+    pruneBackups()
+    return ["ok": true, "backup": true, "file": target.lastPathComponent, "lectures": lectures.count, "bytes": data.count]
+}
+
+func pruneBackups() {
+    let fm = FileManager.default
+    let files = ((try? fm.contentsOfDirectory(at: backupsDir, includingPropertiesForKeys: nil)) ?? [])
+        .filter { $0.lastPathComponent.hasPrefix("notebook-") && $0.pathExtension == "json" }
+        .sorted { $0.lastPathComponent > $1.lastPathComponent }          // newest first (names start with the date)
+    guard files.count > 30 else { return }
+    let month = { (f: URL) in String(f.lastPathComponent.dropFirst("notebook-".count).prefix(7)) }   // yyyy-MM
+    var monthsKept = Set(files.prefix(30).map(month))
+    for f in files.dropFirst(30) {
+        if monthsKept.insert(month(f)).inserted { continue }                  // keep the newest copy of each older month
+        try? fm.removeItem(at: f)
+    }
+}
+
 // MARK: - Merging what the notebook sends
 
 func mergeNotebook(_ req: [String: Any]) -> [String: Any] {
@@ -167,6 +211,8 @@ func handle(_ req: [String: Any]) -> [String: Any] {
         return ["ok": writeJSON("planner.json", data)]
 
     case "putNotebook":
+        // A full backup rides on putNotebook, which the bridge extension already allows.
+        if let backup = req["backup"] as? [String: Any] { return writeBackup(backup) }
         return ["ok": writeJSON("notebook.json", mergeNotebook(req))]
 
     case "open":

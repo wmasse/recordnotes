@@ -1215,6 +1215,26 @@ async function takePending(){
     $('pickMsg').textContent = `No class here for ${p.code} yet. Add it below and today's notes go under it.`;
   }
 }
+// A full copy of your notes on this Mac: every lecture with its transcript, your classes and imported materials.
+// RecordNotes saves it in ~/Library/Application Support/RecordNotes/backups, one file a day, so your notes survive
+// anything that happens to the copy in your claude.ai account, and can move with you to another app.
+async function backupAll(force){
+  if (!bridgeOk || !ROOT) return;
+  if (!force && Date.now() - (+lsGet(LK + '-lastBackup') || 0) < 20 * 3600000) return;
+  if (!force && recLec && dstate === 'listening') return;   // not mid-class; the next check catches up
+  flush();
+  const lectures = [], missing = [];
+  for (const e of IDX.lectures.filter(x => !arr(IDX.deleted).includes(x.id))){
+    try { const raw = await withTimeout(Store.loadLecture(e.id), 20000); if (raw) lectures.push(raw); else missing.push(e.id); }
+    catch (err) { missing.push(e.id); }
+  }
+  if (missing.length > lectures.length) return;   // the account isn't answering well: try again later
+  await loadMaterials();
+  const materials = {}; for (const [k, v] of MATERIALS) if (v.length) materials[k] = v;
+  const r = await BR.call({op: 'putNotebook', backup: {v: 1, at: new Date().toISOString(), index: IDX, lectures, missing, materials}}, 120000);
+  if (r && r.ok && r.backup) lsSet(LK + '-lastBackup', Date.now());
+  return r;
+}
 async function bridgeBoot(){
   if (!BR.present()) return;
   const r = await BR.call({op: 'ping'}, 2500);
@@ -1238,6 +1258,9 @@ async function bridgeBoot(){
     }
     shareNow();
   }, 15000);
+  // Back up everything once a day (checked a minute after opening, then every 3 hours).
+  setTimeout(() => backupAll(), 60000);
+  setInterval(() => backupAll(), 3 * 3600000);
 }
 
 /* ---------- rendering ---------- */

@@ -458,6 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.addItem(NSMenuItem(title: "Semester Summaries", action: #selector(menuSummaries), keyEquivalent: ""))
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Open Voice Memo Inbox", action: #selector(menuInbox), keyEquivalent: ""))
+        m.addItem(NSMenuItem(title: "Show Notes Backups", action: #selector(menuBackups), keyEquivalent: ""))
         return m
     }
     @objc func menuSetup() { setupTexts(firstRun: false) }
@@ -465,6 +466,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func menuBridge() { setupBridge(firstRun: false) }
     @objc func menuShow() { showNotebook() }
     @objc func menuInbox() { NSWorkspace.shared.open(inbox.dir) }
+    // Daily full copies of your notes, written by the bridge helper (see writeBackup in bridge/RNBridgeHost.swift).
+    @objc func menuBackups() {
+        let dir = supportDir.appendingPathComponent("backups")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
     @objc func menuSound() {
         for u in ["x-apple.systempreferences:com.apple.Sound-Settings.extension?input", "x-apple.systempreferences:com.apple.preference.sound?input"] {
             if let url = URL(string: u), NSWorkspace.shared.open(url) { return }

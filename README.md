@@ -116,7 +116,7 @@ With no link, `setup.sh` rebuilds with the one you saved. Then reload Semester P
 ### The Dock menu
 
 Right-click RecordNotes in the Dock for: your microphone, text alerts, the planner link, **Open Semester Planner**,
-**Assignments and Guides**, **Semester Summaries**, and the voice memo inbox.
+**Assignments and Guides**, **Semester Summaries**, the voice memo inbox, and **Show Notes Backups**.
 
 ## Recorded class on your phone
 
@@ -143,6 +143,9 @@ RecordNotes warns you if the lid is closed on the built-in mic, and texts you if
 ## Where your data lives
 
 - Notes: in your notebook artifact's storage on claude.ai, under your account
+- A full backup of your notes on your Mac, once a day: every lecture with its transcript, your classes and imported
+  materials, in `~/Library/Application Support/RecordNotes/backups/` (Dock menu › **Show Notes Backups**). The newest
+  30 days are kept, plus one copy from each earlier month.
 - PDFs: `~/Desktop/School/<Class>/Notes`
 - Shared planner and notebook data: `~/Library/Application Support/RecordNotes/bridge/`
 - Planner data, guides and semester summaries: Chrome's local storage for the extension (Settings → Backup exports
