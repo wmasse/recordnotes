@@ -260,6 +260,7 @@ body.drop .wrap{outline:2px dashed var(--accent);outline-offset:-8px;border-radi
       <button id="searchBtn" class="btn">Search notes</button>
       <button id="copy" class="btn">Copy</button>
       <button id="newLec" class="btn">New lecture</button>
+      <button id="impBtn" class="btn">Import recording</button>
     </div>
   </div>
   <nav id="tabs" class="in tabs" aria-label="Classes"></nav>
@@ -317,6 +318,7 @@ body.drop .wrap{outline:2px dashed var(--accent);outline-offset:-8px;border-radi
       <div id="fallback" class="fallback" hidden>
         <textarea id="fbTx" placeholder="Paste or type what the professor said…" aria-label="Transcript text"></textarea>
         <button id="fbGo" class="btn">Make notes from this text</button>
+        <button id="fbImp" class="linkish" type="button">Recorded a whole class on your phone? Import the recording</button>
       </div>
     </div>
     <div class="panel">
@@ -377,6 +379,19 @@ body.drop .wrap{outline:2px dashed var(--accent);outline-offset:-8px;border-radi
     <p id="examPlan" class="hint" hidden></p>
     <p id="examCount" class="hint"></p>
     <div class="quick"><button id="examGo" class="btn solid" type="button">Make the guide</button><button id="examX" class="btn" type="button">Cancel</button></div>
+  </div>
+</div>
+<div id="impSheet" class="sheet" hidden>
+  <div class="sheet-in">
+    <h2 id="impHead">Import a recording</h2>
+    <p id="impFrom" class="hint" hidden></p>
+    <p id="impHow" class="hint">Recorded class on your phone? In Voice Memos, open the recording, tap the transcript button, then select all and copy, and paste it below. Any transcript works: plain text, or a caption file (.txt, .srt, .vtt).</p>
+    <div class="quick"><label class="field" style="flex:2">Class<select id="impClass"></select></label><label class="field" style="flex:1">Day of the class<input id="impDate" type="date"></label></div>
+    <label class="field">Transcript<textarea id="impTx" placeholder="Paste the transcript here…" style="height:28vh;min-height:140px"></textarea></label>
+    <div id="impFileRow" class="quick" style="align-items:center"><button id="impFile" class="btn" type="button">Choose a transcript file</button><input id="impPick" type="file" accept=".txt,.text,.md,.srt,.vtt,text/plain,text/vtt" hidden></div>
+    <p id="impInfo" class="hint"></p>
+    <p id="impAudio" class="hint">Only have the audio? Save it to iCloud Drive › RecordNotes Inbox (in Voice Memos: Share › Save to Files). RecordNotes on your Mac transcribes it on the Mac itself and brings it here to import.</p>
+    <div class="quick"><button id="impGo" class="btn solid" type="button">Make notes</button><button id="impX" class="btn" type="button">Cancel</button><button id="impDrop" class="btn" type="button" hidden>Discard memo</button></div>
   </div>
 </div>
 <div id="search" class="sheet" hidden>
@@ -1206,9 +1221,9 @@ async function bridgeBoot(){
   if (!r.ok) return;
   bridgeOk = true;
   await refreshPlan();
-  setInterval(async () => { await refreshPlan(); takePending(); }, 60000);
-  addEventListener('focus', () => takePending());
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) takePending(); });
+  setInterval(async () => { await refreshPlan(); takePending(); checkImports(); }, 60000);
+  addEventListener('focus', () => { takePending(); checkImports(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden){ takePending(); checkImports(); } });
   // While recording, tell the planner every minute (it shows "Recording" and won't flag the class as missed).
   setInterval(() => { if (recLec && dstate === 'listening') { shareQ.add(recLec.id); shareNow(); } }, 60000);
   // Bring the planner up to date: every lecture's date and title, and full details for the last three weeks.
@@ -1608,6 +1623,7 @@ async function openLecture(id){
   L = lec; curClass = lec.classId;
   renderAll();
   window.scrollTo({top: 0});
+  resumeImport(lec);
 }
 $('newLec').onclick = () => {
   if (!curClass){ openPicker(); return; }
@@ -2047,15 +2063,16 @@ function lectureMd(lec, withTranscript){
   return Lx.join('\n');
 }
 
-async function runChunk(lec, force){
+async function runChunk(lec, force, cap){
   const start = lec.processed;
   const limit = force ? lec.transcript.length : Math.max(start, readyEnd(lec));
   const m = [...lec.transcript.slice(start, limit).matchAll(/\S+/g)];
   if (m.length < (force ? 8 : 20)) return;
   let end = limit;
-  if (m.length > 2000){ const w = m[1999]; end = start + w.index + w[0].length; }
+  const max = cap || 2000, capped = m.length > max;
+  if (capped){ const w = m[max - 1]; end = start + w.index + w[0].length; }
   // Don't cut a thought in half: end at the last sentence break in the second half, when there is one.
-  if (!force){
+  if (!force || (cap && capped)){
     const seg = lec.transcript.slice(start, end), cut = seg.slice(Math.floor(seg.length * 0.5)).search(/[.?!]["”’)]?\s+(?=\S)[^.?!]*$/);
     if (cut >= 0){ const at = Math.floor(seg.length * 0.5) + cut + 1; const tail = seg.slice(at).match(/^["”’)]?/)[0].length; end = start + at + tail; }
   }
@@ -2169,12 +2186,170 @@ async function pump(){
 }
 const chunkJob = (lec, force) => ({kind: 'chunk', lec, label: 'Writing notes from the last few minutes…', run: () => runChunk(lec, force)});
 function maybeQueueChunk(lec, force){
-  if (!lec || !SM || sampleOff || chunkQ.has(lec.id)) return;
+  if (!lec || !SM || sampleOff || chunkQ.has(lec.id) || IMPORTING.has(lec.id)) return;
   if (!force && autoBlocked) return;
   const ready = force ? pendingWords(lec) : words(lec.transcript.slice(lec.processed, Math.max(lec.processed, readyEnd(lec))));
   if (ready < (force ? 8 : CHUNK_WORDS)) return;
   enqueue(chunkJob(lec, force));
 }
+/* ---------- importing a recording made elsewhere (a voice memo on your phone) ---------- */
+const IMPORTING = new Set();     // lectures whose imported transcript is being turned into notes
+const impLater = new Set();      // inbox memos you set aside until this page reloads
+let impMemo = null;              // the transcribed memo from the Mac's inbox that the sheet is showing
+// Keep only the words: drop caption numbers and times (.srt, .vtt) and timestamps on their own lines.
+function cleanImported(t){
+  let s = String(t || '').replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '');
+  const captions = /-->/.test(s);
+  s = s.replace(/^WEBVTT[^\n]*\n/, '').split('\n')
+    .filter(x => !/-->/.test(x) && !(captions && /^\s*\d+\s*$/.test(x)) && !/^\s*[\[(]?\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?[\])]?\s*$/.test(x) && !/^(NOTE|STYLE|REGION)\b/.test(x))
+    .map(x => x.replace(/^\s*[\[(]?\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?[\])]?\s+/, '').replace(/<\/?[a-z][^>]*>/gi, ''))
+    .join('\n');
+  return s.replace(/[ \t]+/g, ' ').replace(/([^\n])\n(?!\n)/g, '$1 ').replace(/\n{3,}/g, '\n\n').trim();
+}
+// The class you'd have been in when the recording started: from the planner's class times, else the open class.
+function guessImportClass(day, at){
+  const ms = meetingsOn(day);
+  if (ms.length){
+    const off = m => !at ? 0 : at >= m.start - 20 * 60000 && at <= m.end ? 0 : Math.min(Math.abs(at - m.start), Math.abs(at - m.end));
+    const near = at ? ms.slice().sort((a, b) => off(a) - off(b)) : ms.length === 1 ? ms : [];
+    for (const m of near){ const k = classesForCourse(m.course.id); if (k.length) return k[0].id; }
+  }
+  return curClass || (IDX.classes[0] || {}).id || '';
+}
+function openImport(memo){
+  if (!SM){ toast('Claude can’t write notes in this view.'); return; }
+  if (!IDX.classes.length){ openPicker(); toast('Add the class first, then import the recording.'); return; }
+  impMemo = memo || null;
+  const at = memo && memo.recorded ? new Date(memo.recorded).getTime() : 0;
+  const day = at && !isNaN(at) ? dateOf(at) : todayStr();
+  const sel = $('impClass');
+  sel.replaceChildren(...IDX.classes.map(c => { const o = el('option', null, c.name); o.value = c.id; return o; }));
+  sel.value = guessImportClass(day, at && !isNaN(at) ? at : 0) || sel.value;
+  $('impDate').value = day;
+  $('impTx').value = memo ? memo.text || '' : '';
+  $('impHead').textContent = memo ? 'Make notes from a voice memo' : 'Import a recording';
+  $('impFrom').hidden = !memo;
+  if (memo){
+    const mins = Math.round((memo.duration || 0) / 60);
+    const when = at && !isNaN(at) ? ` · recorded ${dateLabel(day).replace(/^(Today|Yesterday)$/, w => w.toLowerCase())} at ${new Date(at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}` : '';
+    $('impFrom').textContent = `Your Mac transcribed “${memo.name || 'Voice memo'}”${mins ? ` (${mins} min)` : ''}${when}. Check the class and the day, then make the notes.` + (memo.cut ? ' It was very long, so only the first part came through.' : '');
+  }
+  $('impHow').hidden = !!memo; $('impFileRow').hidden = !!memo; $('impAudio').hidden = !!memo;
+  $('impX').textContent = memo ? 'Later' : 'Cancel';
+  $('impDrop').hidden = !memo; $('impDrop').textContent = 'Discard memo'; $('impDrop').dataset.confirm = '';
+  closePicker();
+  $('impSheet').hidden = false;
+  impInfo();
+  setTimeout(() => (memo ? $('impGo') : $('impTx')).focus(), 30);
+}
+function closeImport(){
+  $('impSheet').hidden = true; impMemo = null;
+  if (!curClass) openPicker();
+}
+// Words, rough length, and whether this adds to notes you already have for that day.
+function impInfo(){
+  const n = words(cleanImported($('impTx').value)), cid = $('impClass').value, day = $('impDate').value;
+  const have = cid && day && lecturesOf(cid).some(e => e.date === day);
+  $('impInfo').textContent = !n ? '' : `${n.toLocaleString()} words, about ${Math.max(1, Math.round(n / 140))} min of class.` + (have ? ' You already have notes for that day: this is added to them.' : '') + (n < 20 ? ' That’s too short to make notes from.' : '');
+}
+['input', 'change'].forEach(ev => { $('impTx').addEventListener(ev, impInfo); $('impClass').addEventListener(ev, impInfo); $('impDate').addEventListener(ev, impInfo); });
+$('impBtn').onclick = () => openImport(null);
+$('impFile').onclick = () => $('impPick').click();
+$('impPick').onchange = async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  if (/^(audio|video)\//.test(f.type) || /\.(m4a|mp3|wav|aac|caf|aiff?|mp4|mov|qta|ogg|opus|webm)$/i.test(f.name)){
+    toast('That’s audio. Save it to iCloud Drive › RecordNotes Inbox and your Mac transcribes it.'); return;
+  }
+  try { $('impTx').value = await f.text(); impInfo(); } catch (err) { toast('Couldn’t read that file.'); }
+};
+$('impX').onclick = () => { if (impMemo) impLater.add(impMemo.id); closeImport(); };
+$('impDrop').onclick = () => {
+  const b = $('impDrop'), memo = impMemo; if (!memo) return;
+  if (b.dataset.confirm !== '1'){ b.dataset.confirm = '1'; b.textContent = 'Tap again to discard'; return; }
+  BR.call({op: 'doneImport', id: memo.id}, 5000);
+  closeImport(); toast('Discarded the memo. The audio is still in RecordNotes Inbox › Imported.');
+};
+$('impSheet').addEventListener('keydown', e => { if (e.key === 'Escape') $('impX').click(); });
+$('impGo').onclick = async () => {
+  const classId = $('impClass').value, date = $('impDate').value, text = cleanImported($('impTx').value);
+  if (!classOf(classId) || !/^\d{4}-\d{2}-\d{2}$/.test(date)){ toast('Pick the class and the day.'); return; }
+  if (words(text) < 20){ toast('That transcript is too short to make notes from.'); return; }
+  const memo = impMemo, b = $('impGo');
+  const at = memo && memo.recorded ? new Date(memo.recorded).getTime() : 0;
+  b.disabled = true;
+  let ok = false;
+  try { ok = await startImport({classId, date, text, started: at && !isNaN(at) ? at : 0, source: memo ? 'memo' : 'paste', name: memo ? memo.name || '' : ''}); }
+  catch (err) { storeError(err); toast('Couldn’t import that. Your transcript is still here.'); }
+  b.disabled = false;
+  if (!ok) return;
+  if (memo) BR.call({op: 'doneImport', id: memo.id}, 5000);
+  $('impTx').value = '';
+  closeImport();
+};
+async function startImport(o){
+  flush();
+  if (txEdit) cancelTx();
+  // Add to that day's lecture for the class, unless it's the one recording right now.
+  const busy = recLec && dstate !== 'idle' ? recLec.id : null;
+  const e = lecturesOf(o.classId).find(x => x.date === o.date && x.id !== busy);
+  let lec = e ? CACHE.get(e.id) : null;
+  if (e && !lec){ const raw = await Store.loadLecture(e.id); if (raw){ lec = normLecture(raw); CACHE.set(e.id, lec); } }
+  if (lec && lec.transcript.includes(o.text.slice(0, 400))){
+    toast('That recording is already in your notes for that day.');
+    if (L !== lec) await openLecture(lec.id);
+    return true;
+  }
+  if (!lec){
+    lec = newLecture(o.classId);
+    lec.date = o.date;
+    lec.started = o.started && dateOf(o.started) === o.date ? o.started : o.date === todayStr() ? Date.now() : parseDate(o.date).getTime() + 12 * 3600000;
+  }
+  lec.transcript += (lec.transcript ? '\n\n' : '') + o.text;
+  lec.cleaned = lec.transcript.length;   // the note writer rebuilds spoken code itself
+  lec.imported = {at: Date.now(), source: o.source, name: o.name || '', words: words(lec.transcript.slice(lec.processed)), done: false};
+  save(lec, true); flush();
+  if (L !== lec){ if (L) fileOnLeave(L); L = lec; curClass = lec.classId; }
+  renderAll(); window.scrollTo({top: 0});
+  IMPORTING.add(lec.id);
+  enqueue(importJob(lec));
+  toast(`Making notes from ${words(o.text).toLocaleString()} words for ${(classOf(lec.classId) || {}).name || 'your class'}, ${dateLabel(lec.date)}`);
+  return true;
+}
+// One part of the transcript at a time (about 900 words, ending on a sentence), then polish, summary and the PDF.
+function importJob(lec){
+  const total = Math.max(1, (lec.imported && lec.imported.words) || words(lec.transcript));
+  const pct = Math.max(0, Math.min(99, Math.round(100 * (1 - pendingWords(lec) / total))));
+  return {kind: 'import', lec, label: `Making notes from the recording… ${pct}%`, run: async () => {
+    const was = lec.processed;
+    await runChunk(lec, true, 900);
+    if (lec === L) renderTx();
+    if (pendingWords(lec) >= 8 && lec.processed > was) enqueue(importJob(lec)); else finishImport(lec);
+  }};
+}
+function finishImport(lec){
+  IMPORTING.delete(lec.id);
+  if (lec.imported) lec.imported.done = true;
+  save(lec);
+  if (lec.sections.length > 1) enqueue({kind: 'polish', lec, label: 'Polishing the notes…', run: () => runPolish(lec)});
+  enqueue({kind: 'summary', lec, label: 'Writing the lecture summary…', run: () => runSummary(lec)});
+  requestFile(lec);
+}
+// An import that was cut short (the page closed or reloaded) picks up where it stopped when you open that lecture.
+function resumeImport(lec){
+  if (!lec || !lec.imported || lec.imported.done || IMPORTING.has(lec.id) || !SM || sampleOff) return;
+  IMPORTING.add(lec.id);
+  if (pendingWords(lec) >= 8){ enqueue(importJob(lec)); toast('Finishing the notes from your recording…'); }
+  else finishImport(lec);
+}
+// Voice memos the Mac transcribed from its inbox: offer the next one (not in the middle of recording a class).
+async function checkImports(){
+  if (!bridgeOk || !booted || !SM || !$('impSheet').hidden || (recLec && dstate !== 'idle') || !IDX.classes.length) return;
+  const r = await BR.call({op: 'imports', skip: [...impLater]}, 5000);
+  if (!r || !r.ok || !r.next || !r.next.id || !$('impSheet').hidden || (recLec && dstate !== 'idle')) return;
+  openImport(r.next);
+}
+
 /* ---------- code-aware transcript: rewrites spoken code as it is heard ---------- */
 // 'auto' (default), 'on' or 'off'. Older saved settings used true/false.
 function codeMode(c){ const v = c && c.codeClean; return v === false || v === 'off' ? 'off' : v === true || v === 'on' ? 'on' : 'auto'; }
@@ -2594,6 +2769,7 @@ $('quick').addEventListener('submit', e => {
   last.points.push({text: t, detail: [], code: '', mine: true});
   $('quickIn').value = ''; save(L); renderNotes();
 });
+$('fbImp').onclick = () => openImport(null);
 $('fbGo').onclick = () => {
   const t = $('fbTx').value.trim(); if (!t) return;
   if (!L){ toast('Pick a class first.'); return; }
@@ -3365,7 +3541,7 @@ setInterval(() => { if (wantRec && dstate === 'listening') noteRecording(true); 
   await migrateV1();
   if (D) hookDictation();
   else { $('fallback').hidden = false; $('rec').hidden = true; $('status').hidden = true; showBanner('Live listening isn’t available in this view. Open RecordNotes from your Applications folder, or use Chrome or Edge. You can paste a transcript instead.', 'dict'); }
-  if (!SM){ ['update', 'summ', 'photoBtn'].forEach(id => { $(id).hidden = true; }); $('askForm').hidden = true; if (D) showBanner('Claude can’t write notes in this view, so only the transcript will be recorded.', 'notes'); }
+  if (!SM){ ['update', 'summ', 'photoBtn', 'impBtn'].forEach(id => { $(id).hidden = true; }); $('askForm').hidden = true; if (D) showBanner('Claude can’t write notes in this view, so only the transcript will be recorded.', 'notes'); }
   else if (!(LIM && LIM.images)) $('photoBtn').hidden = true;
   if (!DL) ['save', 'saveFull', 'examBtn'].forEach(id => { $(id).hidden = true; });
   if (!SM) ['saveFull', 'examBtn'].forEach(id => { $(id).hidden = true; });
@@ -3386,6 +3562,7 @@ setInterval(() => { if (wantRec && dstate === 'listening') noteRecording(true); 
   renderAll();
   openPicker();
   takePending();
+  checkImports();
 })();
 })();
 </script>

@@ -13,7 +13,7 @@ function isNotebook(url, ids) {
   const m = /^https:\/\/claude\.ai\/(?:desktop\/)?artifact\/([A-Za-z0-9-]+)(?:[/?#]|$)/.exec(url || '');
   return !!m && ids.includes(m[1]);
 }
-const OPS = new Set(['ping', 'get', 'putNotebook', 'takePending', 'open', 'reveal']);
+const OPS = new Set(['ping', 'get', 'putNotebook', 'takePending', 'open', 'reveal', 'imports', 'doneImport']);
 
 chrome.runtime.onMessage.addListener((msg, sender, send) => {
   const url = (sender.tab && sender.tab.url) || '';

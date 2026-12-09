@@ -5,9 +5,10 @@
 //   planner.json   what the planner publishes (semester, courses, class times, deadlines, links)
 //   notebook.json  what the notebook publishes (classes, and per lecture: summary, to-dos, exam mentions, tasks)
 //   pending.json   "start notes for this class", left by a planner reminder for the notebook to pick up
+//   imports/*.json voice memos RecordNotes transcribed from its inbox, waiting for the notebook to turn into notes
 // and it lists the PDFs the filer made in ~/Desktop/School/<Class>/Notes.
 //
-// Requests: {op: "ping" | "get" | "putPlanner" | "putNotebook" | "open" | "launch" | "takePending", ...}
+// Requests: {op: "ping" | "get" | "putPlanner" | "putNotebook" | "open" | "launch" | "takePending" | "imports" | "doneImport", ...}
 // Testing overrides: RN_SUPPORT, RN_SCHOOL.
 import Foundation
 
@@ -91,6 +92,23 @@ func scanNotes() -> [[String: Any]] {
     return Array(out.prefix(400))
 }
 
+// MARK: - Transcribed voice memos (written by RecordNotes from its inbox folder)
+
+let importsDir = dir.appendingPathComponent("imports")
+
+func listImports() -> [[String: Any]] {
+    let files = (try? FileManager.default.contentsOfDirectory(at: importsDir, includingPropertiesForKeys: nil)) ?? []
+    var out: [[String: Any]] = []
+    for f in files where f.pathExtension == "json" {
+        guard let d = try? Data(contentsOf: f), var j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
+        j["id"] = f.deletingPathExtension().lastPathComponent
+        // Chrome caps a reply at 1 MB: about 15 hours of speech, so only a runaway file is cut.
+        if let t = j["text"] as? String, t.utf8.count > 900_000 { j["text"] = String(t.prefix(800_000)); j["cut"] = true }
+        out.append(j)
+    }
+    return out.sorted { ($0["at"] as? String ?? "") < ($1["at"] as? String ?? "") }
+}
+
 // MARK: - Merging what the notebook sends
 
 func mergeNotebook(_ req: [String: Any]) -> [String: Any] {
@@ -170,6 +188,18 @@ func handle(_ req: [String: Any]) -> [String: Any] {
         for k in ["courseId", "code", "title", "lectureId", "date", "section"] { if let v = req[k] as? String { pending[k] = String(v.prefix(300)) } }
         _ = writeJSON("pending.json", pending)
         run("/usr/bin/open", ["-b", "local.recordnotes.launcher"])
+        return ["ok": true]
+
+    case "imports":
+        // The oldest transcribed voice memo (with its text), skipping ones the notebook set aside for now, and how many wait.
+        let skip = Set(req["skip"] as? [String] ?? [])
+        let all = listImports()
+        let next = all.first { !skip.contains($0["id"] as? String ?? "") }
+        return ["ok": true, "count": all.count, "next": next ?? NSNull()]
+
+    case "doneImport":
+        guard let id = req["id"] as? String, id.range(of: "^[A-Za-z0-9_-]{1,80}$", options: .regularExpression) != nil else { return ["ok": false, "error": "bad id"] }
+        try? FileManager.default.removeItem(at: importsDir.appendingPathComponent(id + ".json"))
         return ["ok": true]
 
     case "takePending":

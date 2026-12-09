@@ -2,6 +2,8 @@ import { load, save, erase, onExternalChange, uid, isExtension } from './src/sto
 import { runSync, fetchMoodle, wesmapsLookup, termCode, testApiKey, courseCode } from './src/sync.js';
 import { buildICS } from './src/ics.js';
 import { linkMap, lecturesFor, pdfsFor, missedClasses, launchFor, openNotes, openFile, revealFile, guessCourse, lectureHelp } from './src/bridge.js';
+import { guideIndex, archiveIndex, onLibraryChange } from './src/library.js';
+import { recordSemester } from './src/archive.js';
 import {
   DAY, DAYS, DAYS_LONG, MONTHS, pad, ymd, parseYmd, atTime, startOfDay, addDays, startOfWeek, minutes,
   fmtTime, fmtHHMM, fmtDate, fmtDue, relDue, inBreak, eventsBetween, weekOfSemester
@@ -10,7 +12,7 @@ import {
 // ---------------------------------------------------------------- state
 let S = null;
 let lastJSON = '';
-const ui = { calMode: 'week', calAnchor: startOfDay(new Date()), monthAnchor: new Date(), asg: { course: 'all', status: 'open', q: '' }, todoAdd: false };
+const ui = { guides: {}, archives: {}, calMode: 'week', calAnchor: startOfDay(new Date()), monthAnchor: new Date(), asg: { course: 'all', status: 'open', q: '' }, todoAdd: false };
 const ROUTES = [['dashboard', 'Dashboard'], ['calendar', 'Calendar'], ['assignments', 'Assignments'], ['todo', 'To-do'], ['classes', 'Classes'], ['gym', 'Gym'], ['grades', 'Grades'], ['settings', 'Settings']];
 const TYPES = ['assignment', 'reading', 'quiz', 'exam', 'project', 'paper', 'post', 'signup'];
 const PALETTE = ['#2B59C3', '#0E8A7B', '#6A4FE0', '#C42D45', '#C2700F', '#7A5C2E', '#9A3B8F', '#4B5875'];
@@ -70,6 +72,8 @@ async function boot() {
   if (await reloadIfManifestChanged()) return;
   S = await load();
   lastJSON = JSON.stringify(S);
+  await loadLibrary();
+  onLibraryChange(() => loadLibrary().then(() => { if (!$('#dlg').open) render(); }));
   onExternalChange((v) => { const j = JSON.stringify(v); if (j !== lastJSON) { S = v; lastJSON = j; if (!$('#dlg').open) render(); } });
   window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
@@ -78,6 +82,11 @@ async function boot() {
   if (isExtension && (!S.sync.last || Date.now() - new Date(S.sync.last) > 30 * 60000)) doSync(true);
   if (isExtension) chrome.runtime.sendMessage({ type: 'bridge' }).catch(() => {});
 }
+
+// Which assignments have guides, and which semesters have summaries (see src/library.js).
+async function loadLibrary() { [ui.guides, ui.archives] = await Promise.all([guideIndex(), archiveIndex()]); }
+const openGuide = (id) => window.open(`guide.html?item=${encodeURIComponent(id)}`, '_blank');
+const openSummary = (semId, write = false) => window.open(`summary.html?sem=${encodeURIComponent(semId)}${write ? '&write=1' : ''}`, '_blank');
 
 function applyTheme() {
   const r = document.documentElement;
@@ -110,7 +119,7 @@ function renderChrome() {
     const where = [fromWeb ? `${fromWeb} on course websites` : '', fromLec ? `${fromLec} mentioned in your lectures` : ''].filter(Boolean).join(' and ');
     msg = `<span>${S.inbox.length} possible item${S.inbox.length > 1 ? 's' : ''} to review: ${where}.</span><a class="btn sm" href="#assignments">Review</a>`;
   }
-  if (sem().archived) msg = `<span>You’re looking at a past semester (${esc(sem().name)}).</span><button class="btn sm" data-act="viewCurrent">Back to current</button>`;
+  if (sem().archived) msg = `<span>You’re looking at a past semester (${esc(sem().name)}).</span>${ui.archives[sem().id] ? `<button class="btn sm" data-act="openSummary" data-id="${sem().id}">Semester summary</button>` : ''}<button class="btn sm" data-act="viewCurrent">Back to current</button>`;
   b.hidden = !msg; b.innerHTML = msg;
   b.classList.toggle('bad', sy.status === 'signin');
 }
@@ -121,6 +130,9 @@ function render() {
   const r = route();
   const v = VIEWS[r] || VIEWS.dashboard;
   $('#view').innerHTML = v();
+  // app.html#settings?s=semesters (e.g. from the RecordNotes Dock menu) opens at that section.
+  const sec = new URLSearchParams(location.hash.split('?')[1] || '').get('s');
+  if (sec && render.went !== location.hash) { render.went = location.hash; requestAnimationFrame(() => document.getElementById('s-' + sec)?.scrollIntoView({ block: 'start' })); }
   document.title = `${(ROUTES.find((x) => x[0] === r) || ROUTES[0])[1]} · Semester Planner`;
 }
 
@@ -228,9 +240,19 @@ function itemRow(it, { showCourse = true } = {}) {
     ${showCourse ? tag(c) : ''}
     <div class="grow"><div class="title" data-act="openItem" data-id="${it.id}">${esc(it.title)} ${it.isNew ? '<span class="pill new">New</span>' : ''}</div>
       <div class="meta">${esc(meta)}${helpHtml}${it.flag ? ` · <span class="flag">${esc(it.flag.split('.')[0])}</span>` : ''}${it.doneBy === 'moodle' ? ' · Submitted on Moodle' : ''}</div></div>
+    ${guideBtn(it)}
     <span class="meta mono">${esc(fmtDue(it.due))}</span>
     ${it.done ? '' : `<span class="pill ${r.tone}">${esc(r.text)}</span>`}
   </div>`;
+}
+
+// The step-by-step guide for an assignment (guide.html): "Make guide" until there is one, then its progress.
+function guideBtn(it) {
+  const g = ui.guides[it.id];
+  if (g && g.built) return `<button class="btn sm guide-btn has" data-act="openGuide" data-id="${it.id}" title="Open the step-by-step guide">Guide ${g.done}/${g.steps}</button>`;
+  if (g && g.building) return `<button class="btn sm guide-btn" data-act="openGuide" data-id="${it.id}">Guide…</button>`;
+  if (it.done || it.type === 'signup') return '';
+  return `<button class="btn sm guide-btn" data-act="openGuide" data-id="${it.id}" title="Claude reads the assignment and makes a step-by-step guide that explains what to do, why, and how">Make guide</button>`;
 }
 
 function gradeAhead() {
@@ -683,8 +705,8 @@ VIEWS.settings = () => {
       ${row('Claude API key', 'Optional. With a key, Claude reads each course website and pulls out due dates and steps exactly. Without one, the app scans pages for dates and asks you to review what it finds. The key stays in this browser and is sent only to Anthropic. Each check costs a few cents at most, and only pages that changed are re-read.', `<input type="password" value="${esc(st.apiKey)}" data-set="settings.apiKey" placeholder="sk-ant-…" style="width:240px" aria-label="Claude API key" autocomplete="off"><button class="btn" data-act="testKey">Test</button>`)}
     `)}
     ${sec('semesters', 'Semesters', `
-      ${S.semesters.map((s2) => row(`${esc(s2.name)} ${s2.id === S.currentSemester ? '<span class="pill new">Current</span>' : s2.archived ? '<span class="pill muted">Past</span>' : ''}`, `${fmtDate(parseYmd(s2.start), { year: true })} to ${fmtDate(parseYmd(s2.end), { year: true })} · ${S.courses.filter((c) => c.semester === s2.id).length} courses, ${S.items.filter((i) => S.courses.some((c) => c.id === i.courseId && c.semester === s2.id)).length} items`, `<button class="btn sm" data-act="viewSem" data-id="${s2.id}">View</button>${s2.id !== S.currentSemester ? `<button class="btn sm danger" data-act="delSem" data-id="${s2.id}">Delete</button>` : ''}`)).join('')}
-      ${row('Start a new semester', 'Moves this semester to Past and finds your new Moodle courses and class times. Your to-dos and gym plan carry over.', '<button class="btn primary" data-act="newSemester">Start new semester…</button>')}
+      ${S.semesters.map((s2) => row(`${esc(s2.name)} ${s2.id === S.currentSemester ? '<span class="pill new">Current</span>' : s2.archived ? '<span class="pill muted">Past</span>' : ''}`, `${fmtDate(parseYmd(s2.start), { year: true })} to ${fmtDate(parseYmd(s2.end), { year: true })} · ${S.courses.filter((c) => c.semester === s2.id).length} courses, ${S.items.filter((i) => S.courses.some((c) => c.id === i.courseId && c.semester === s2.id)).length} items`, `${ui.archives[s2.id] ? `<button class="btn sm" data-act="openSummary" data-id="${s2.id}">Summary</button>` : `<button class="btn sm" data-act="makeSummary" data-id="${s2.id}" title="Write a summary of every class: notes, work, exams and grades">Make summary</button>`}<button class="btn sm" data-act="viewSem" data-id="${s2.id}">View</button>${s2.id !== S.currentSemester ? `<button class="btn sm danger" data-act="delSem" data-id="${s2.id}">Delete</button>` : ''}`)).join('')}
+      ${row('Start a new semester', 'Writes a summary of this semester (every class’s lecture notes, assignments, exams and grades), moves it to Past, and finds your new Moodle courses and class times. Your to-dos and gym plan carry over.', '<button class="btn primary" data-act="newSemester">Start new semester…</button>')}
     `)}
     ${sec('planner', 'Planner', `
       ${row('Week starts on', '', `<select data-set="settings.weekStart" data-type="number"><option value="0" ${st.weekStart == 0 ? 'selected' : ''}>Sunday</option><option value="1" ${st.weekStart == 1 ? 'selected' : ''}>Monday</option></select>`)}
@@ -746,7 +768,7 @@ function itemDialog(it) {
       <div><div class="group-h" style="padding-top:0"><span>Steps</span></div><div class="list" id="steps">${(it.steps || []).map(stepRow).join('')}</div><button type="button" class="btn sm link" data-act="addStep">+ Add step</button></div>
       ${c && c.aiPolicy ? `<div class="card-sub"><b>${esc(c.code)} AI rules:</b> ${esc(c.aiPolicy)}${c.late ? ` <b>Late work:</b> ${esc(c.late)}` : ''}</div>` : ''}
     </div>
-    <div class="dlg-f">${!isNew ? '<button type="button" class="btn danger left" data-act="delItem">Delete</button>' : ''}${it.url ? `<a class="btn" href="${esc(it.url)}" target="_blank" rel="noopener">Open in ${it.key && it.key.startsWith('m:') ? 'Moodle' : 'course site'}</a>` : ''}<button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary">Save</button></div></form>`,
+    <div class="dlg-f">${!isNew ? '<button type="button" class="btn danger left" data-act="delItem">Delete</button>' : ''}${!isNew ? `<button type="button" class="btn" data-act="openGuide" data-id="${it.id}">${ui.guides[it.id]?.built ? 'Open guide' : 'Make step-by-step guide'}</button>` : ''}${it.url ? `<a class="btn" href="${esc(it.url)}" target="_blank" rel="noopener">Open in ${it.key && it.key.startsWith('m:') ? 'Moodle' : 'course site'}</a>` : ''}<button type="button" class="btn" data-act="close">Cancel</button><button class="btn primary">Save</button></div></form>`,
   (fd, form) => commit((s) => {
     const steps = $$('.step', form).map((r) => ({ text: $('[name=stext]', r).value.trim(), done: $('[name=sdone]', r).checked })).filter((x) => x.text);
     const data = { title: fd.get('title').trim(), courseId: fd.get('courseId'), type: fd.get('type'), due: fd.get('due') ? new Date(fd.get('due')).toISOString() : '', weight: Number(fd.get('weight')) || undefined, details: fd.get('details'), steps };
@@ -855,6 +877,7 @@ function semesterDialog() {
         <label class="field">Last day of finals<input type="date" name="end" value="${guess.end}" required></label>
       </div>
       <div class="card-sub">Check these against the academic calendar. You can add breaks on the Classes page afterwards.</div>
+      <div class="card-sub" style="background:var(--accent-soft);color:var(--ink);padding:10px 12px;border-radius:8px"><b>${esc(cur.name)} gets a summary.</b> Before switching, the planner records every class: lecture notes from RecordNotes, assignments, exams, grades and guides. ${S.settings.apiKey ? 'Claude then writes a detailed summary of each class in a new tab.' : 'Add a Claude API key in Settings → AI reading to also have Claude write it up.'} You’ll find it under Settings → Semesters.</div>
       <div><div class="group-h" style="padding-top:0"><span>Moodle courses</span><button type="button" class="btn sm" data-act="findMoodle">Find my Moodle courses</button></div><div class="list" id="mcourses"><div class="empty">Click Find my Moodle courses. Courses usually appear on Moodle a week or two before classes start, and sync adds any that show up later.</div></div></div>
       <label class="field">Courses that aren’t on Moodle (one per line: code | name | website)<textarea name="extra" rows="3" placeholder="COMP 211 | Computer Science I | https://…"></textarea></label>
       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="times" checked> Look up class times on WesMaps</label>
@@ -875,6 +898,9 @@ function semesterDialog() {
         try { const secs = await wesmapsLookup(c.code, newSem.term); const sct = secs.find((x) => x.section === c.section) || secs[0]; if (sct) c.meetings = sct.meetings; } catch { /* catalog unreachable */ }
       }
     }
+    const oldId = S.currentSemester;
+    let recorded = false;
+    try { await recordSemester(S, oldId); recorded = true; } catch (e) { console.error('Semester summary', e); }
     await commit((s) => {
       s.semesters.find((x) => x.id === s.currentSemester).archived = true;
       s.semesters.push(newSem);
@@ -883,7 +909,8 @@ function semesterDialog() {
       s.sync.status = 'never'; s.inbox = [];
     });
     location.hash = '#classes';
-    toast(`${newSem.name} started with ${list.length} courses`);
+    toast(`${newSem.name} started with ${list.length} courses${recorded ? `. ${cur.name}’s summary opened in a new tab.` : ''}`);
+    if (recorded) { await loadLibrary(); render(); openSummary(oldId, true); }
   });
 }
 
@@ -1001,6 +1028,9 @@ const ACT = {
   scrollTo: (el, e) => { e.preventDefault(); document.getElementById(el.dataset.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
   setOpt: (el) => commit((s) => { setPath(s, el.dataset.path, el.dataset.v); }),
   newSemester: () => semesterDialog(),
+  openSummary: (el) => openSummary(el.dataset.id),
+  makeSummary: async (el) => { toast('Recording the semester…'); await recordSemester(S, el.dataset.id); await loadLibrary(); render(); openSummary(el.dataset.id, true); },
+  openGuide: (el, e) => { e.stopPropagation(); openGuide(el.dataset.id); },
   findMoodle: async (el) => {
     const box = $('#mcourses');
     if (!isExtension) { box.innerHTML = '<div class="empty">Works once installed as a Chrome extension.</div>'; return; }

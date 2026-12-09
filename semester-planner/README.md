@@ -17,12 +17,12 @@ You need to be signed in to Moodle in Chrome; the extension uses that sign-in. I
 |---|---|
 | Dashboard | Course cards, today's classes, gym and deadlines, a month calendar, grade still ahead, to-dos |
 | Calendar | Week and month views with classes, gym sessions and deadlines filled in automatically |
-| Assignments | Everything due, grouped by urgency, with steps, notes and each course's AI rules |
+| Assignments | Everything due, grouped by urgency, with steps, notes and each course's AI rules, and a **Make guide** button on each one |
 | To-do | Your own tasks, with optional dates and courses |
 | Classes | Meeting times (looked up on WesMaps), semester dates and breaks, and an export to Google or Apple Calendar |
 | Gym | Weekly plan, a "fit around my classes" button, a workout log with templates, streaks and personal records |
 | Grades | Posted grades, plus how each course grade is weighted |
-| Settings | Sources, sync frequency, optional Claude API key, semesters, reminders, appearance, backup |
+| Settings | Sources, sync frequency, optional Claude API key, semesters and their summaries, reminders, appearance, backup |
 
 ## Syncing
 
@@ -40,9 +40,27 @@ If you take lecture notes with the RecordNotes Mac app, the two share data throu
 
 Which notebook class goes with which course is matched by name; change it in Settings → RecordNotes. The Web Store build leaves this out.
 
+## Assignment guides
+
+Click **Make guide** next to any assignment (or in its details) and Claude writes a step-by-step guide for it, in a page of its own. It needs a Claude API key (Settings → AI reading).
+
+- **It follows the handout.** The planner reads the assignment's Moodle or course page and picks up the handout files linked there. If it can't find one, add it yourself: upload the PDF (or a text file or screenshot), or paste the text. You can also add a handout later with **Rebuild or add handout**.
+- **Every step says** what you're doing, why, exactly how (commands you can copy), what you should see, common mistakes, and when it's done. Steps are grouped by the handout's parts, with their grade weights.
+- **Your work.** Link the file you're working in and Claude reads the version you last saved: **Check my progress** ticks off the steps that look done, and each step has an **Ask** box for questions and error messages.
+- **Also included:** the plain-words summary, the full assignment text, a hand-in checklist, words to know, and things worth asking the professor. Your lecture notes from RecordNotes are used when they help.
+- Guides respect the course's AI rules: they explain and walk you through the work, but don't write graded answers.
+
+The button shows your progress (for example "Guide 4/12") once a guide exists.
+
+## End-of-semester summary
+
+When you start a new semester, the planner first records everything about the old one, per class: lecture notes from RecordNotes (summaries, sections, what the professor said would be on the exam), every assignment and exam with due dates and status, posted grades and the grade breakdown, notes PDFs, guides and to-dos. A summary page opens in a new tab and Claude writes, for each class, an overview, the topics in the order they were taught, each exam and what it covered, the work, how it went, and what's worth keeping for later, plus a write-up of the semester as a whole.
+
+Summaries live under Settings → Semesters (**Summary**, or **Make summary** for any semester), and on the banner when you look at a past semester. Download one as Markdown or print it to PDF. Without an API key, the full record is still saved and Claude can write it up later.
+
 ## New semester
 
-Settings → Semesters → **Start new semester…** moves the old semester to Past. It then finds your new Moodle courses, lets you add courses that aren't on Moodle, and looks up class times on WesMaps. Your to-dos and gym plan carry over.
+Settings → Semesters → **Start new semester…** writes the summary above and moves the old semester to Past. It then finds your new Moodle courses, lets you add courses that aren't on Moodle, and looks up class times on WesMaps. Your to-dos and gym plan carry over.
 
 ## Adding your classes to Google Calendar
 

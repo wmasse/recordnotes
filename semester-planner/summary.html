@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semester summary · Semester Planner</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="pages.css">
+</head>
+<body class="doc">
+<header class="top">
+  <a class="brand" href="app.html#settings"><img src="icons/icon48.png" alt="" width="22" height="22">Semester</a>
+  <span class="top-title" id="topTitle">Semester summary</span>
+  <div class="top-right"><button class="btn ghost-dark" id="printBtn" type="button">Print or save PDF</button><button class="btn ghost-dark" id="mdBtn" type="button">Download</button></div>
+</header>
+<main id="view" class="doc-main" tabindex="-1"></main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="summary.js"></script>
+</body>
+</html>

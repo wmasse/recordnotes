@@ -17,6 +17,13 @@ lecture into organized notes as it goes:
 **Semester Planner** is a Chrome extension. It pulls assignments from Moodle and course websites into one dashboard,
 with your classes, to-dos, grades, a gym plan, reminders and calendar export. Open an assignment and the lecture notes
 that help with it are right there.
+- **Assignment guides:** click **Make guide** next to any assignment and Claude writes a simple step-by-step guide that
+  follows the handout: what you're doing, why, exactly how (commands you can copy) and what you should see, step by step.
+  It finds the handout on Moodle or the course site, or you upload or paste it. Link your work file and Claude checks
+  your progress and answers questions on any step. Guides follow each course's AI rules and don't write graded answers.
+- **End-of-semester summaries:** when you start a new semester, the planner records every class (lecture notes,
+  assignments, exams, grades, guides) and Claude writes a detailed summary of each one: the topics in order, what each
+  exam covered, how it went, and what's worth keeping. Download it as Markdown or save it as a PDF.
 
 The two share data through a small helper inside RecordNotes.app: deadlines said in class reach the planner, a class
 reminder starts your notes, and the planner shows which lectures have notes.
@@ -77,6 +84,8 @@ This saves your link, builds `RecordNotes.app`, installs it in `/Applications`, 
 1. In your everyday Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and choose
    the `semester-planner` folder.
 2. Pin it and open it from the toolbar. Sign in to Moodle in Chrome, then click **Sync now**.
+   For assignment guides and semester summaries, add a Claude API key in Settings → AI reading
+   (from [console.anthropic.com](https://console.anthropic.com); it stays in your browser and is sent only to Anthropic).
 3. Quit RecordNotes and open it again, so it allows the planner to talk to it.
 4. Link the notebook: right-click RecordNotes in the Dock, choose **Link with Semester Planner…**, and follow the steps.
    Chrome only allows this by hand: with the RecordNotes window in front, Window → Extensions, turn on Developer mode,
@@ -96,7 +105,27 @@ git pull
 ./setup.sh
 ```
 
-With no link, `setup.sh` rebuilds with the one you saved. Then reload Semester Planner on `chrome://extensions`.
+With no link, `setup.sh` rebuilds with the one you saved. Then reload Semester Planner on `chrome://extensions`
+(it also reloads itself the next time you open it after an update that changes its permissions).
+
+### The Dock menu
+
+Right-click RecordNotes in the Dock for: your microphone, text alerts, the planner link, **Open Semester Planner**,
+**Assignments and Guides**, **Semester Summaries**, and the voice memo inbox.
+
+## Recorded class on your phone
+
+No Mac in class? Record a voice memo on your phone, then either:
+- **Paste the transcript.** In Voice Memos, open the recording, tap the transcript button, select all and copy. In the
+  notebook (on your Mac, or claude.ai on your phone), click **Import recording**, paste it, pick the class and the day,
+  and click **Make notes**. Caption files (.txt, .srt, .vtt) work too.
+- **Send the audio.** In Voice Memos, Share › Save to Files › iCloud Drive › **RecordNotes Inbox**. While RecordNotes
+  is open on your Mac, it transcribes the memo on the Mac itself (Apple's on-device speech model, nothing uploaded),
+  then the notebook asks which class it was (guessing from your planner's class times) and makes that day's notes.
+  Done memos move to RecordNotes Inbox › Imported. Dock menu › **Open Voice Memo Inbox** shows the folder.
+
+Either way you get the same notes as recording live: written a few minutes at a time, then polished, summarized and
+saved as that day's PDF.
 
 ## Recording with the lid closed
 
@@ -111,7 +140,10 @@ RecordNotes warns you if the lid is closed on the built-in mic, and texts you if
 - Notes: in your notebook artifact's storage on claude.ai, under your account
 - PDFs: `~/Desktop/School/<Class>/Notes`
 - Shared planner and notebook data: `~/Library/Application Support/RecordNotes/bridge/`
-- Planner data: Chrome's local storage for the extension (Settings → Backup exports it)
+- Planner data, guides and semester summaries: Chrome's local storage for the extension (Settings → Backup exports
+  the planner data; each summary downloads as Markdown)
+- Your Claude API key (optional): the planner's local storage; it's sent only to Anthropic, for guides, summaries and
+  reading course websites
 - Your phone number for text alerts: `~/Library/Application Support/RecordNotes/config.json`
 
 The bridge only answers your own notebook page (the link you gave `setup.sh`).
@@ -124,6 +156,8 @@ The bridge only answers your own notebook page (the link you gave `setup.sh`).
 - **"not the RecordNotes notebook"**: your notebook may open under a second link (for example a `claude.ai/desktop/artifact/…`
   address with a long id). Run `./setup.sh` with both: `./setup.sh LINK1 LINK2`.
 - **No PDFs**: allow RecordNotes to read Downloads (System Settings → Privacy & Security → Files and Folders).
+- **Make guide says it needs a key**: add a Claude API key in the planner's Settings → AI reading.
+- **A guide says "No handout found"**: click **Add the handout** to upload the PDF, or paste its text, then make the guide.
 - **The menu bar meter says "no mic access"**: allow RecordNotes in System Settings → Privacy & Security → Microphone.
   Each rebuild may ask again.
 
@@ -133,8 +167,9 @@ The bridge only answers your own notebook page (the link you gave `setup.sh`).
 |---|---|
 | `recordnotes/RecordNotesApp.swift` | The Mac app: its own Chrome window, mic and level checks, alerts, the PDF filer, the planner link |
 | `recordnotes/lecture-notebook.html` | The notebook page (your claude.ai artifact) |
+| `recordnotes/RNTranscribe.swift` | Transcribes voice memos from RecordNotes Inbox on your Mac (on-device) |
 | `recordnotes/bridge/` | The helper (native messaging host) and the small extension that connect the notebook and the planner |
 | `recordnotes/filer.sh` | Turns each day's notes into PDFs in your class folders |
-| `semester-planner/` | The Chrome extension |
+| `semester-planner/` | The Chrome extension (`guide.html`: assignment guides, `summary.html`: semester summaries) |
 | `docs/` | The video page |
 | `setup.sh` | Saves your notebook link and builds the app |

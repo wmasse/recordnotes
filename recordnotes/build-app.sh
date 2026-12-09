@@ -31,6 +31,10 @@ chmod +x "$APP/Contents/MacOS/$APP_NAME"
 # Planner link: the native messaging helper and the RecordNotes Bridge extension (see bridge/)
 swiftc -O "$HERE/bridge/RNBridgeHost.swift" -o "$APP/Contents/MacOS/rn-bridge"
 chmod +x "$APP/Contents/MacOS/rn-bridge"
+
+# Voice memo transcriber (on-device speech model; see RNTranscribe.swift)
+swiftc -O "$HERE/RNTranscribe.swift" -o "$APP/Contents/MacOS/rn-transcribe" -framework Speech -framework AVFoundation
+chmod +x "$APP/Contents/MacOS/rn-transcribe"
 cp -R "$HERE/bridge/extension" "$APP/Contents/Resources/BridgeExtension"
 cp "$HERE/filer.sh" "$APP/Contents/Resources/filer.sh"
 chmod +x "$APP/Contents/Resources/filer.sh"
@@ -53,6 +57,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key><true/>
   <key>RNNotebookURL</key><string>$NOTEBOOK_URL</string>
   <key>NSAppleEventsUsageDescription</key><string>RecordNotes texts you through Messages if listening stops during a lecture.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>RecordNotes transcribes the voice memos you put in its inbox, on this Mac, so it can take notes from them.</string>
   <key>NSMicrophoneUsageDescription</key><string>RecordNotes listens to the lecture so it can take notes.</string>
 </dict>
 </plist>

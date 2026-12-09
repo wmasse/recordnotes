@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Semester Planner",
-  "version": "1.2.0",
-  "description": "Pulls assignments from Moodle and course websites into one planner with classes, to-dos and gym.",
+  "version": "1.3.0",
+  "description": "Pulls assignments from Moodle and course websites into one planner with classes, to-dos, gym, step-by-step assignment guides and end-of-semester summaries.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -24,7 +24,8 @@
     "storage",
     "alarms",
     "notifications",
-    "nativeMessaging"
+    "nativeMessaging",
+    "unlimitedStorage"
   ],
   "host_permissions": [
     "https://wesmoodle.wesleyan.edu/*",

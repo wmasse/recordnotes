@@ -13,6 +13,8 @@
 // - Runs the filer that turns each day's saved notes into PDFs in ~/Desktop/School/<Class>/Notes.
 // - Links the notebook with Semester Planner: registers the rn-bridge helper (native messaging) for the
 //   planner extension and for the RecordNotes Bridge extension in its own Chrome instance (see bridge/).
+// - Transcribes recordings you drop in iCloud Drive › RecordNotes Inbox (say, a voice memo from your phone) on this
+//   Mac with rn-transcribe, and leaves the text for the notebook, which asks which class it was and writes that day's notes.
 import Cocoa
 import IOKit.pwr_mgt
 import CoreAudio
@@ -236,6 +238,112 @@ enum Bridge {
     }
 }
 
+// MARK: - Voice memo inbox
+
+/// Recordings saved to iCloud Drive › RecordNotes Inbox (from a phone: Share › Save to Files) are transcribed here,
+/// on-device, then left in the bridge's imports folder for the notebook to turn into that day's notes.
+/// Text transcripts (.txt, .vtt, .srt) dropped there go straight through. Done files move to Imported.
+final class Inbox {
+    static let audio: Set<String> = ["m4a", "mp3", "wav", "aac", "caf", "aif", "aiff", "mp4", "mov", "m4v", "3gp", "qta", "amr", "flac", "ogg", "opus", "webm"]
+    static let text: Set<String> = ["txt", "text", "md", "vtt", "srt"]
+    let dir: URL
+    let importsDir = supportDir.appendingPathComponent("bridge/imports")
+    var busy = false
+    var sizes: [String: Int] = [:]   // file -> size at the last look: a file is taken once it stops growing (iCloud may still be syncing it)
+    var onDone: ((String) -> Void)?
+
+    init() {
+        let fm = FileManager.default
+        let iCloud = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+        if let d = env["RN_INBOX"] { dir = URL(fileURLWithPath: d) }
+        else if fm.fileExists(atPath: iCloud.path) { dir = iCloud.appendingPathComponent("RecordNotes Inbox") }
+        else { dir = fm.homeDirectoryForCurrentUser.appendingPathComponent("Desktop/School/RecordNotes Inbox") }
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: importsDir, withIntermediateDirectories: true)
+    }
+
+    func check() {
+        guard !busy, let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+        // Files that are still only in iCloud show up as ".Name.m4a.icloud": ask for them.
+        for n in names where n.hasPrefix(".") && n.hasSuffix(".icloud") {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: dir.appendingPathComponent(String(n.dropFirst().dropLast(7))))
+        }
+        var ready: String?
+        for n in names.sorted() where !n.hasPrefix(".") {
+            let ext = (n as NSString).pathExtension.lowercased()
+            guard Inbox.audio.contains(ext) || Inbox.text.contains(ext) else { continue }
+            let size = ((try? FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent(n).path))?[.size] as? NSNumber)?.intValue ?? 0
+            if size > 0 && sizes[n] == size { ready = n; break }
+            sizes[n] = size
+        }
+        guard let name = ready else { return }
+        busy = true; sizes[name] = nil
+        let url = dir.appendingPathComponent(name)
+        DispatchQueue.global(qos: .utility).async {
+            let msg = self.process(url)
+            DispatchQueue.main.async {
+                self.busy = false
+                if debug { print("INBOX:", msg); fflush(stdout) }
+                self.onDone?(msg)
+                self.check()
+            }
+        }
+    }
+
+    /// Transcribes (or reads) one file and leaves it for the notebook. Returns what to tell you.
+    func process(_ url: URL) -> String {
+        let name = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension.lowercased()
+        var text = "", duration = 0.0, recorded = ""
+        if Inbox.text.contains(ext) {
+            guard let d = try? Data(contentsOf: url) else { return "Couldn't read “\(name)”." }
+            text = String(data: d, encoding: .utf8) ?? String(data: d, encoding: .isoLatin1) ?? ""
+            if let c = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate { recorded = ISO8601DateFormatter().string(from: c) }
+        } else {
+            guard let tool = Bundle.main.path(forAuxiliaryExecutable: "rn-transcribe") ?? env["RN_TRANSCRIBE"] else { return "RecordNotes is missing its transcriber. Rebuild it with ./build-app.sh." }
+            let p = Process(); p.executableURL = URL(fileURLWithPath: tool); p.arguments = [url.path]
+            let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
+            do { try p.run() } catch { return "Couldn't start transcribing “\(name)”." }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            guard j["ok"] as? Bool == true else {
+                moveAside(url, to: "Couldn't transcribe")
+                return "Couldn't transcribe “\(name)”: \(j["error"] as? String ?? "unknown error"). It's in RecordNotes Inbox › Couldn't transcribe."
+            }
+            text = j["text"] as? String ?? ""
+            duration = j["duration"] as? Double ?? 0
+            recorded = j["recorded"] as? String ?? ""
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.split(whereSeparator: { $0.isWhitespace }).count < 20 {
+            moveAside(url, to: "Couldn't transcribe")
+            return "No speech found in “\(name)”. It's in RecordNotes Inbox › Couldn't transcribe."
+        }
+        let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"; f.locale = Locale(identifier: "en_US_POSIX")
+        let id = "memo-" + f.string(from: Date()) + "-" + String(UUID().uuidString.prefix(6))
+        let entry: [String: Any] = ["name": name, "file": url.lastPathComponent, "recorded": recorded, "duration": duration,
+                                    "text": text, "at": ISO8601DateFormatter().string(from: Date()), "source": Inbox.text.contains(ext) ? "text" : "memo"]
+        guard let d = try? JSONSerialization.data(withJSONObject: entry),
+              (try? d.write(to: importsDir.appendingPathComponent(id + ".json"), options: .atomic)) != nil else {
+            return "Couldn't save the transcript of “\(name)”."
+        }
+        moveAside(url, to: "Imported")
+        let mins = Int((duration / 60).rounded())
+        return "Transcribed “\(name)”\(mins > 0 ? " (\(mins) min)" : ""). Pick its class in RecordNotes to make the notes."
+    }
+
+    func moveAside(_ url: URL, to folder: String) {
+        let fm = FileManager.default
+        let d = dir.appendingPathComponent(folder)
+        try? fm.createDirectory(at: d, withIntermediateDirectories: true)
+        let base = url.deletingPathExtension().lastPathComponent, ext = url.pathExtension
+        var target = d.appendingPathComponent(url.lastPathComponent), n = 2
+        while fm.fileExists(atPath: target.path) { target = d.appendingPathComponent("\(base) \(n).\(ext)"); n += 1 }
+        try? fm.moveItem(at: url, to: target)
+    }
+}
+
 /// Seconds since the last click or key press anywhere (no permission needed).
 func secondsSinceInput() -> Double {
     let types: [CGEventType] = [.leftMouseDown, .keyDown]
@@ -278,6 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let micLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     let levelLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     var ourWindowFront = false
+    let inbox = Inbox()
 
     func applicationDidFinishLaunching(_ note: Notification) {
         try? FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
@@ -297,6 +406,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !debug { startFiler() }
         Bridge.install()
         showNotebook()
+        inbox.onDone = { [weak self] msg in self?.notifyMac(msg) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.inbox.check() }
         timer = Timer.scheduledTimer(withTimeInterval: debug ? 4 : 20, repeats: true) { [weak self] _ in self?.tick() }
         micTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in self?.checkMic() }
         let ws = NSWorkspace.shared.notificationCenter
@@ -343,12 +454,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: Bridge.extensionInstalled() ? "Planner Link: On (Reinstall…)" : "Link with Semester Planner…", action: #selector(menuBridge), keyEquivalent: ""))
         m.addItem(NSMenuItem(title: "Open Semester Planner", action: #selector(menuPlanner), keyEquivalent: ""))
+        m.addItem(NSMenuItem(title: "Assignments and Guides", action: #selector(menuGuides), keyEquivalent: ""))
+        m.addItem(NSMenuItem(title: "Semester Summaries", action: #selector(menuSummaries), keyEquivalent: ""))
+        m.addItem(.separator())
+        m.addItem(NSMenuItem(title: "Open Voice Memo Inbox", action: #selector(menuInbox), keyEquivalent: ""))
         return m
     }
     @objc func menuSetup() { setupTexts(firstRun: false) }
     @objc func menuTest() { sendText("RecordNotes test: text alerts are working.") }
     @objc func menuBridge() { setupBridge(firstRun: false) }
     @objc func menuShow() { showNotebook() }
+    @objc func menuInbox() { NSWorkspace.shared.open(inbox.dir) }
     @objc func menuSound() {
         for u in ["x-apple.systempreferences:com.apple.Sound-Settings.extension?input", "x-apple.systempreferences:com.apple.preference.sound?input"] {
             if let url = URL(string: u), NSWorkspace.shared.open(url) { return }
@@ -357,11 +473,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func menuMicAccess() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(url) }
     }
-    @objc func menuPlanner() {
+    @objc func menuPlanner() { openPlanner("dashboard") }
+    /// Each assignment there has a Make guide button (step-by-step guide, see semester-planner/guide.js).
+    @objc func menuGuides() { openPlanner("assignments") }
+    /// Settings → Semesters lists each semester's end-of-semester summary.
+    @objc func menuSummaries() { openPlanner("settings?s=semesters") }
+    func openPlanner(_ page: String) {
         // The planner lives in your everyday Chrome, not in RecordNotes' own window.
         // Started through Chrome itself with your profile, so it can't land in RecordNotes' own Chrome window.
         guard let id = Bridge.plannerIds().first else { return }
-        _ = spawnChrome(["--profile-directory=\(Bridge.plannerProfile())", "chrome-extension://\(id)/app.html"], pipe: false)
+        _ = spawnChrome(["--profile-directory=\(Bridge.plannerProfile())", "chrome-extension://\(id)/app.html#\(page)"], pipe: false)
     }
 
     // MARK: Planner link setup (one time)
@@ -520,6 +641,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func tick() {
         if filer?.isRunning != true && !debug { startFiler() }
+        inbox.check()
         guard let app = instance() else {
             if wantRecording && !quitting { alert("RecordNotes closed while recording\(lastClass.isEmpty ? "" : " \(lastClass)"). Reopen it to keep taking notes. (If you quit it yourself, ignore this.)") }
             NSApp.terminate(nil); return

@@ -238,3 +238,7 @@ dialog::backdrop { background: rgba(10,15,28,.45); }
   .cal-cell { min-height: 48px; } .cal-cell .ev { display: none; } .cal-cell .ev:first-of-type { display: block; }
   .banner { padding: 10px 16px; }
 }
+
+/* Assignment guide button (guide.html) */
+.guide-btn { white-space: nowrap; }
+.guide-btn.has { color: var(--accent-ink); background: var(--accent-soft); border-color: transparent; }
