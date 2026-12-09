@@ -84,8 +84,9 @@ This saves your link, builds `RecordNotes.app`, installs it in `/Applications`, 
 1. In your everyday Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and choose
    the `semester-planner` folder.
 2. Pin it and open it from the toolbar. Sign in to Moodle in Chrome, then click **Sync now**.
-   For assignment guides and semester summaries, add a Claude API key in Settings → AI reading
-   (from [console.anthropic.com](https://console.anthropic.com); it stays in your browser and is sent only to Anthropic).
+   Assignment guides, semester summaries and course-site reading run on your Claude subscription, not an API key:
+   install [Claude Code](https://claude.com/claude-code) and sign in with `claude auth login --claudeai`. Then
+   planner Settings → Claude → **Check** should say Connected.
 3. Quit RecordNotes and open it again, so it allows the planner to talk to it.
 4. Link the notebook: right-click RecordNotes in the Dock, choose **Link with Semester Planner…**, and follow the steps.
    Chrome only allows this by hand: with the RecordNotes window in front, Window → Extensions, turn on Developer mode,
@@ -142,8 +143,8 @@ RecordNotes warns you if the lid is closed on the built-in mic, and texts you if
 - Shared planner and notebook data: `~/Library/Application Support/RecordNotes/bridge/`
 - Planner data, guides and semester summaries: Chrome's local storage for the extension (Settings → Backup exports
   the planner data; each summary downloads as Markdown)
-- Your Claude API key (optional): the planner's local storage; it's sent only to Anthropic, for guides, summaries and
-  reading course websites
+- Claude: no API key is stored. Guides, summaries and course-site reading go through Claude Code on your Mac, signed
+  in with your own Claude account (they count toward your plan's usage)
 - Your phone number for text alerts: `~/Library/Application Support/RecordNotes/config.json`
 
 The bridge only answers your own notebook page (the link you gave `setup.sh`).
@@ -156,7 +157,9 @@ The bridge only answers your own notebook page (the link you gave `setup.sh`).
 - **"not the RecordNotes notebook"**: your notebook may open under a second link (for example a `claude.ai/desktop/artifact/…`
   address with a long id). Run `./setup.sh` with both: `./setup.sh LINK1 LINK2`.
 - **No PDFs**: allow RecordNotes to read Downloads (System Settings → Privacy & Security → Files and Folders).
-- **Make guide says it needs a key**: add a Claude API key in the planner's Settings → AI reading.
+- **A guide or summary says Claude Code isn't signed in**: in Terminal, run `claude auth login --claudeai`, then
+  planner Settings → Claude → **Check**.
+- **"You've reached your Claude plan's usage limit"**: wait for it to reset, then click the button again; nothing is lost.
 - **A guide says "No handout found"**: click **Add the handout** to upload the PDF, or paste its text, then make the guide.
 - **The menu bar meter says "no mic access"**: allow RecordNotes in System Settings → Privacy & Security → Microphone.
   Each rebuild may ask again.

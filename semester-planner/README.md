@@ -22,12 +22,12 @@ You need to be signed in to Moodle in Chrome; the extension uses that sign-in. I
 | Classes | Meeting times (looked up on WesMaps), semester dates and breaks, and an export to Google or Apple Calendar |
 | Gym | Weekly plan, a "fit around my classes" button, a workout log with templates, streaks and personal records |
 | Grades | Posted grades, plus how each course grade is weighted |
-| Settings | Sources, sync frequency, optional Claude API key, semesters and their summaries, reminders, appearance, backup |
+| Settings | Sources, sync frequency, Claude (your subscription), semesters and their summaries, reminders, appearance, backup |
 
 ## Syncing
 
 - **Moodle.** Checked every hour while Chrome is open, or right away with **Sync now**. New assignments are added, items you submit are marked done, grades are pulled in, and typo dates (like a due date in the wrong year) are flagged.
-- **Course websites.** Courses that aren't on Moodle are read from their website. Without an API key the page is scanned for dates and you approve each find. With a Claude API key (Settings → AI reading), Claude extracts due dates and steps directly.
+- **Course websites.** Courses that aren't on Moodle are read from their website. Claude reads each page and pulls out due dates and steps, on your Claude subscription (Settings → Claude; only pages that changed are re-read). If Claude is off or can't be reached, the page is scanned for dates and you approve each find.
 - **Sign-up sheets.** The app checks whether your name is on each Google sign-up sheet.
 
 ## RecordNotes link
@@ -42,7 +42,7 @@ Which notebook class goes with which course is matched by name; change it in Set
 
 ## Assignment guides
 
-Click **Make guide** next to any assignment (or in its details) and Claude writes a step-by-step guide for it, in a page of its own. It needs a Claude API key (Settings → AI reading).
+Click **Make guide** next to any assignment (or in its details) and Claude writes a step-by-step guide for it, in a page of its own. It runs on your Claude subscription through Claude Code on your Mac: no API key, nothing extra to pay (see **Claude** below).
 
 - **It follows the handout.** The planner reads the assignment's Moodle or course page and picks up the handout files linked there. If it can't find one, add it yourself: upload the PDF (or a text file or screenshot), or paste the text. You can also add a handout later with **Rebuild or add handout**.
 - **Every step says** what you're doing, why, exactly how (commands you can copy), what you should see, common mistakes, and when it's done. Steps are grouped by the handout's parts, with their grade weights.
@@ -51,6 +51,17 @@ Click **Make guide** next to any assignment (or in its details) and Claude write
 - Guides respect the course's AI rules: they explain and walk you through the work, but don't write graded answers.
 
 The button shows your progress (for example "Guide 4/12") once a guide exists.
+
+## Claude (your subscription, no API key)
+
+Guides, semester summaries and reading course websites use your Claude plan, not a paid API key. The planner asks the RecordNotes helper on your Mac, which runs Claude Code (`claude -p`) signed in with your Claude account, and streams the answer back. Same model (Claude Opus 5.5), same prompts and files; it counts toward your plan's usage limits.
+
+Setup, once:
+1. Install Claude Code from [claude.com/claude-code](https://claude.com/claude-code).
+2. Sign in with your Claude account: in Terminal, run `claude auth login --claudeai`.
+3. Have RecordNotes installed (it provides the helper). Settings → Claude → **Check** should say Connected.
+
+If you hit your plan's usage limit, the planner says so; try again after it resets. Course sites fall back to the date scan meanwhile.
 
 ## End-of-semester summary
 
@@ -68,4 +79,4 @@ On the Classes page, click **Add classes to my calendar** to download an `.ics` 
 
 ## Privacy
 
-All data is stored in Chrome's local extension storage on this computer. The extension only connects to Moodle, your course sites, Google Sheets, the public WesMaps catalog, and Anthropic (only if you add an API key).
+All data is stored in Chrome's local extension storage on this computer. The extension only connects to Moodle, your course sites, Google Sheets, the public WesMaps catalog, and, for Claude features, Claude Code on your Mac (through RecordNotes), which talks to Anthropic with your own Claude account.

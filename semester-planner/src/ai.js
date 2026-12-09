@@ -1,59 +1,60 @@
-// Claude, called straight from the extension with the key in Settings → AI reading.
-// Long answers (guides, semester summaries) stream, so they aren't cut off by a timeout and the page can show progress.
-const URL_ = 'https://api.anthropic.com/v1/messages';
+// Claude for the planner: assignment guides, semester summaries and reading course websites.
+// It runs on your Claude subscription only (no API key, no per-use billing): through Claude Code on this Mac,
+// started by the RecordNotes helper (recordnotes/bridge/RNBridgeHost.swift, op "claude"). Same model, prompts,
+// files and JSON answers as before, streamed back as it's written.
 export const MODEL = 'claude-opus-5-5';
+const HOST = 'com.recordnotes.bridge';
+const hasChrome = typeof chrome !== 'undefined' && chrome.runtime;
+
+/** Can the planner reach Claude at all (Chrome extension with native messaging)? Sign-in is checked by subscriptionStatus. */
+export const claudeReady = () => !!(hasChrome && chrome.runtime.connectNative);
+
+/** Is Claude Code installed and signed in to your Claude account on this Mac? { installed, signedIn } or { error }. */
+export function subscriptionStatus() {
+  return new Promise((resolve) => {
+    if (!hasChrome || !chrome.runtime.sendNativeMessage) { resolve({ error: 'This works in the Chrome extension on a Mac with RecordNotes installed.' }); return; }
+    chrome.runtime.sendNativeMessage(HOST, { op: 'claudeStatus' }, (r) => {
+      if (chrome.runtime.lastError || !r) resolve({ error: 'The RecordNotes helper isn’t reachable. Open RecordNotes once (it sets up the link), then check again.' });
+      else if (r.ok === false) resolve({ error: 'RecordNotes needs updating: rebuild it, then check again.' });
+      else resolve(r);
+    });
+  });
+}
+
+export const SIGNIN_HELP = 'In Terminal, run: claude auth login --claudeai';
+const ERRORS = {
+  signin: `Claude Code on this Mac isn’t signed in to your Claude account. ${SIGNIN_HELP} (then try again).`,
+  noclaude: 'Claude Code isn’t installed on this Mac. Install it from claude.com/claude-code, sign in with your Claude account, then try again.',
+  limit: 'You’ve reached your Claude plan’s usage limit for now. It resets after a while; try again then.'
+};
 
 /**
- * One request. `content` is the user turn (a string or content blocks). With `schema`, the answer is parsed JSON.
- * onText(sofar) is called as text arrives. Throws with a readable message.
+ * One request to Claude on your subscription. `content` is the user turn (a string or content blocks, PDFs and images included).
+ * With `schema`, the answer is parsed JSON. onText(sofar) is called as text arrives. Throws with a readable message.
  */
-export async function ask(apiKey, { system, content, schema, effort = 'medium', maxTokens = 32000, onText, signal }) {
-  if (!apiKey) throw new Error('Add your Claude API key in Settings → AI reading first.');
-  const body = {
-    model: MODEL,
-    max_tokens: maxTokens,
-    stream: true,
-    output_config: { effort, ...(schema ? { format: { type: 'json_schema', schema } } : {}) },
-    fallbacks: 'default',
-    system,
-    messages: [{ role: 'user', content }]
-  };
-  const r = await fetch(URL_, {
-    method: 'POST', signal,
-    headers: {
-      'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01',
-      'anthropic-beta': 'server-side-fallback-2026-07-01', 'anthropic-dangerous-direct-browser-access': 'true'
-    },
-    body: JSON.stringify(body)
+export function ask({ system, content, schema, effort = 'medium', maxTokens = 32000, onText, signal }) {
+  return new Promise((resolve, reject) => {
+    if (!claudeReady()) { reject(new Error('Claude runs through the planner’s Chrome extension on a Mac with RecordNotes installed.')); return; }
+    let port, text = '', settled = false;
+    const end = (fn, v) => { if (settled) return; settled = true; try { port.disconnect(); } catch { /* gone */ } fn(v); };
+    try { port = chrome.runtime.connectNative(HOST); } catch (e) { reject(new Error('The RecordNotes helper isn’t reachable. Open RecordNotes once, then try again.')); return; }
+    port.onMessage.addListener((m) => {
+      if (!m) return;
+      if (m.type === 'delta') { text += m.text; if (onText) onText(text); }
+      else if (m.type === 'done') {
+        if (!schema) end(resolve, m.text);
+        else if (m.json && typeof m.json === 'object') end(resolve, m.json);
+        else { try { end(resolve, JSON.parse(m.text)); } catch { end(reject, new Error('Claude’s answer couldn’t be read. Try again.')); } }
+      } else if (m.type === 'error') end(reject, new Error(ERRORS[m.code] ? `${ERRORS[m.code]}${m.code === 'limit' && m.error ? ` (${m.error})` : ''}` : (m.error || 'Claude Code stopped.')));
+      else if (m.ok === false) end(reject, new Error(/unknown op/.test(m.error || '') ? 'RecordNotes needs updating to run Claude: rebuild it, then try again.' : (m.error || 'The RecordNotes helper refused.')));
+    });
+    port.onDisconnect.addListener(() => {
+      const why = chrome.runtime.lastError && chrome.runtime.lastError.message;
+      end(reject, new Error(why && /not found|forbidden/i.test(why) ? 'The RecordNotes helper isn’t set up for this planner. Open RecordNotes once (it registers the link), then try again.' : 'Claude Code stopped before it finished. Try again.'));
+    });
+    if (signal) signal.addEventListener('abort', () => { try { port.postMessage({ op: 'cancel' }); } catch { /* gone */ } end(reject, new Error('Stopped.')); });
+    port.postMessage({ op: 'claude', system, content, schema: schema || null, effort, maxTokens, model: MODEL });
   });
-  if (!r.ok) {
-    const j = await r.json().catch(() => ({}));
-    const m = (j.error && j.error.message) || `Claude API error ${r.status}`;
-    throw new Error(r.status === 401 ? 'Your Claude API key was refused. Check it in Settings → AI reading.' : r.status === 429 ? 'Claude is busy or your API rate limit was reached. Try again in a minute.' : m);
-  }
-  let text = '', stop = '', buf = '';
-  const reader = r.body.getReader();
-  const dec = new TextDecoder();
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let i;
-    while ((i = buf.indexOf('\n\n')) >= 0) {
-      const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
-      const line = chunk.split('\n').find((l) => l.startsWith('data:'));
-      if (!line) continue;
-      let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
-      // On a refusal mid-answer, the fallback model continues the same text on this stream.
-      if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') { text += ev.delta.text; if (onText) onText(text); }
-      else if (ev.type === 'message_delta' && ev.delta && ev.delta.stop_reason) stop = ev.delta.stop_reason;
-      else if (ev.type === 'error') throw new Error((ev.error && ev.error.message) || 'Claude stopped with an error.');
-    }
-  }
-  if (stop === 'refusal') throw new Error('Claude declined this request.');
-  if (stop === 'max_tokens') throw new Error('The answer was too long and got cut off. Try again, or attach less material.');
-  if (!schema) return text;
-  try { return JSON.parse(text); } catch { throw new Error('Claude’s answer couldn’t be read. Try again.'); }
 }
 
 export const b64 = async (blob) => {

@@ -37,6 +37,7 @@ function migrate(s) {
   s.version ??= 1;
   s.todos ??= [];
   s.inbox ??= [];
+  if (s.settings) { s.settings.claudeSites ??= true; delete s.settings.apiKey; }   // Claude runs on your subscription only now
   s.sentReminders ??= {};
   s.gym ??= { goalPerWeek: 4, plan: [], templates: {}, log: [] };
   s.sync ??= { last: null, status: 'never', log: [] };

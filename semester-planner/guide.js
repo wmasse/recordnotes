@@ -6,7 +6,7 @@ import { load } from './src/store.js';
 import { htmlToText } from './src/sync.js';
 import { lectureHelp, lecturesFor } from './src/bridge.js';
 import { getGuide, putGuide } from './src/library.js';
-import { ask, b64, pdfBlock, fmt, esc } from './src/ai.js';
+import { ask, b64, pdfBlock, fmt, esc, claudeReady } from './src/ai.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -221,7 +221,7 @@ function lectureContext() {
 async function build() {
   if (building) return;
   S = await load();
-  if (!S.settings.apiKey) { toast('Add a Claude API key in Settings → AI reading first.'); return; }
+  if (!claudeReady()) { toast('Claude isn’t reachable: see Settings → Claude.'); return; }
   const pasted = ($('#pasteHandout')?.value || '').trim();
   const note = ($('#buildNote')?.value || '').trim();
   const files = [...(found?.files || []).filter((f) => f.on), ...added];
@@ -255,7 +255,7 @@ async function build() {
   await save();
   renderBuilding(0);
   try {
-    const data = await ask(S.settings.apiKey, { system: SYSTEM, content, schema: SCHEMA, effort: 'high', maxTokens: 64000, onText: (t) => renderBuilding(t.length, (t.match(/"looksDone"/g) || []).length) });
+    const data = await ask({ system: SYSTEM, content, schema: SCHEMA, effort: 'high', maxTokens: 64000, onText: (t) => renderBuilding(t.length, (t.match(/"looksDone"/g) || []).length) });
     let n = 0;
     for (const z of data.zones) for (const s of z.steps) s.id = 's' + (++n);
     const done = {};
@@ -276,7 +276,7 @@ async function build() {
 
 function renderBuilding(chars, stepsSoFar = 0) {
   $('#view').innerHTML = `${head()}<section class="card"><div class="status"><div class="spin" aria-hidden="true"></div><div class="grow"><b>Claude is reading the assignment and writing your guide.</b>
-    <div class="meta">${chars ? `${stepsSoFar} step${stepsSoFar === 1 ? '' : 's'} written so far…` : 'Reading the handout…'} This usually takes one to three minutes. Keep this tab open.</div></div></div></section>`;
+    <div class="meta">${chars ? `${stepsSoFar} step${stepsSoFar === 1 ? '' : 's'} written so far…` : 'Reading the handout…'} This usually takes one to three minutes, using your Claude subscription. Keep this tab open.</div></div></div></section>`;
 }
 
 // ---------------------------------------------------------------- pages
@@ -289,7 +289,7 @@ function head() {
 
 function renderBuild() {
   document.title = `Make a guide: ${it.title}`;
-  const hasKey = !!S.settings.apiKey;
+  const hasKey = claudeReady();
   const auto = found ? found.files : [];
   const lec = lectureHelp(S, it).length;
   const fileRow = (f, i, src) => `<div class="li"><span class="pill ${f.kind === 'pdf' ? 'new' : 'muted'}">${f.kind.toUpperCase()}</span><div class="grow">${esc(f.name)} <span class="meta">· ${kb(f.size)}${f.handout ? ' · handout' : ''}</span></div>${src === 'auto' ? `<label class="meta" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-chg="foundOn" data-i="${i}" ${f.on ? 'checked' : ''}> Use</label>` : `<button class="icon-btn" data-act="rmAdded" data-i="${i}" aria-label="Remove ${esc(f.name)}">✕</button>`}</div>`;
@@ -300,7 +300,7 @@ function renderBuild() {
       <div class="card-head"><h2>Make a step-by-step guide</h2></div>
       <p class="lead" style="margin:0">Claude reads this assignment and writes a simple guide that follows the handout: every step says what you’re doing, why, exactly how, and what you should see. You can tick steps off, link your work so Claude can check it, and ask about any step.</p>
       ${c?.aiPolicy ? `<div class="card-sub"><b>${esc(c.code)} AI rules:</b> ${esc(c.aiPolicy)} The guide follows them: it explains and walks you through the work, but won’t write graded answers.</div>` : ''}
-      ${hasKey ? '' : `<div class="status warn"><div class="grow"><b>This needs a Claude API key.</b> Add one in Settings → AI reading (it stays in this browser).</div><a class="btn sm" href="app.html#settings" target="_blank">Open Settings</a></div>`}
+      ${hasKey ? '' : `<div class="status warn"><div class="grow"><b>Claude isn’t reachable.</b> Guides run on your Claude subscription through Claude Code on this Mac. Open this from the planner’s Chrome extension with RecordNotes installed.</div><a class="btn sm" href="app.html#settings" target="_blank">Open Settings</a></div>`}
     </section>
 
     <section class="card" id="handoutCard" style="${anyHandout ? '' : 'border-color:var(--warn)'}">
@@ -418,7 +418,7 @@ async function askStep(id, btn) {
   const question = ta.value.trim();
   if (!question) { ta.focus(); return; }
   S = await load();
-  if (!S.settings.apiKey) { toast('Add a Claude API key in Settings → AI reading first.'); return; }
+  if (!claudeReady()) { toast('Claude isn’t reachable: see Settings → Claude.'); return; }
   btn.disabled = true; out.innerHTML = '<div class="meta">Thinking…</div>';
   const step = steps().find((s) => s.id === id);
   const prev = (G.qa[id] || []).slice(-4).map((x) => `Q: ${x.q}\nA: ${x.a}`).join('\n\n');
@@ -432,7 +432,7 @@ async function askStep(id, btn) {
     `QUESTION: ${question}`
   ].filter(Boolean).join('\n\n');
   try {
-    const a = await ask(S.settings.apiKey, { system: qaSystem(), content, effort: 'medium', maxTokens: 16000, onText: (t) => { out.innerHTML = `<div class="q">${esc(question)}</div><div class="a prose">${fmt(t)}</div>`; } });
+    const a = await ask({ system: qaSystem(), content, effort: 'medium', maxTokens: 16000, onText: (t) => { out.innerHTML = `<div class="q">${esc(question)}</div><div class="a prose">${fmt(t)}</div>`; } });
     G.qa[id] = [...(G.qa[id] || []), { q: question, a, at: new Date().toISOString() }];
     await save();
     ta.value = '';
@@ -451,12 +451,12 @@ const CHECK_SCHEMA = {
 };
 async function check(btn) {
   S = await load();
-  if (!S.settings.apiKey) { toast('Add a Claude API key in Settings → AI reading first.'); return; }
+  if (!claudeReady()) { toast('Claude isn’t reachable: see Settings → Claude.'); return; }
   const work = await workFiles({ prompt: true });
   if (!work.length) { toast('Link your work file first.'); return; }
   btn.disabled = true; $('#checkAns').innerHTML = '<div class="meta">Claude is reading your work…</div>';
   try {
-    const r = await ask(S.settings.apiKey, {
+    const r = await ask({
       system: 'You check a student\'s progress on an assignment against a step-by-step guide. Judge each step only from the work you are shown; for steps that can\'t be seen in the files (installing software, reading), say "can\'t tell from the file" and use "todo" unless the student marked it done. Be plain and brief. Don\'t write solutions.',
       content: `THE ASSIGNMENT TEXT:\n"""\n${G.data.handout}\n"""\n\nTHE GUIDE'S STEPS:\n${steps().map((s) => `[${s.id}] ${s.title}. Done when: ${s.doneWhen}${G.done[s.id] ? ' (student marked done)' : ''}`).join('\n')}\n\n${workText(work)}\n\nCheck each step.`,
       schema: CHECK_SCHEMA, effort: 'medium', maxTokens: 16000

@@ -2,6 +2,7 @@
 // Network work happens first; the result is applied to a freshly loaded state so edits made meanwhile are kept.
 import { load, save, uid } from './store.js';
 import { parseYmd } from './schedule.js';
+import { ask, claudeReady } from './ai.js';
 
 const PALETTE = ['#2B59C3', '#0E8A7B', '#6A4FE0', '#C42D45', '#C2700F', '#1F7A3A', '#9A3B8F', '#4B5875'];
 const DAY = 86400000;
@@ -183,7 +184,7 @@ export function heuristicItems(text, sem, now = new Date()) {
 }
 const addDaysLocal = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 
-export async function aiExtract(apiKey, { course, text, today, sem }) {
+export async function aiExtract({ course, text, today, sem }) {
   const schema = {
     type: 'object', additionalProperties: false, required: ['items'],
     properties: { items: { type: 'array', items: {
@@ -198,36 +199,12 @@ export async function aiExtract(apiKey, { course, text, today, sem }) {
         weight_percent: { type: 'number', description: '0 if the page does not say' }
       } } } }
   };
-  const body = {
-    model: 'claude-opus-5-5',
-    max_tokens: 16000,
-    output_config: { effort: 'low', format: { type: 'json_schema', schema } },
-    fallbacks: 'default',
+  const j = await ask({
     system: 'You read a college course web page and list the work a student still has to do: assignments, readings, quizzes, exams, projects, papers, posts and sign-ups. Only include items due on or after today, or with no date yet. Use the dates and times the page gives, in America/New_York time. For steps, list what the page says must be done or handed in (for example "answer questions 1-6", "submit a PDF on Gradescope"). Never answer or solve the work itself.',
-    messages: [{ role: 'user', content: `Course: ${course.code} ${course.title}\nSemester: ${sem.name} (${sem.start} to ${sem.end})\nToday: ${today}\n\nPage text:\n${text}` }]
-  };
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01',
-      'anthropic-beta': 'server-side-fallback-2026-07-01', 'anthropic-dangerous-direct-browser-access': 'true'
-    },
-    body: JSON.stringify(body)
+    content: `Course: ${course.code} ${course.title}\nSemester: ${sem.name} (${sem.start} to ${sem.end})\nToday: ${today}\n\nPage text:\n${text}`,
+    schema, effort: 'low', maxTokens: 16000
   });
-  const j = await r.json();
-  if (!r.ok) throw new Error((j.error && j.error.message) || `Claude API error ${r.status}`);
-  if (j.stop_reason === 'refusal') throw new Error('Claude declined to read this page.');
-  const block = (j.content || []).find((b) => b.type === 'text');
-  if (!block) throw new Error('Claude returned no text.');
-  return JSON.parse(block.text).items;
-}
-
-export async function testApiKey(apiKey) {
-  const r = await fetch('https://api.anthropic.com/v1/models?limit=1', {
-    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }
-  });
-  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error((j.error && j.error.message) || `Error ${r.status}`); }
-  return true;
+  return j.items;
 }
 
 async function fetchSites(state) {
@@ -241,10 +218,11 @@ async function fetchSites(state) {
       const h = hash(text);
       if (h === c.siteHash) { out.push({ courseId: c.id, unchanged: true }); continue; }
       let items = null, via = 'scan';
-      if (state.settings.apiKey) {
-        items = await aiExtract(state.settings.apiKey, { course: c, text, today: new Date().toISOString().slice(0, 10), sem });
-        via = 'claude';
-      } else items = heuristicItems(text, sem);
+      // Claude (your subscription) reads the page; if it can't right now (not signed in, plan limit), scan for dates instead.
+      if (state.settings.claudeSites !== false && claudeReady()) {
+        try { items = await aiExtract({ course: c, text, today: new Date().toISOString().slice(0, 10), sem }); via = 'claude'; } catch { items = null; }
+      }
+      if (!items) items = heuristicItems(text, sem);
       out.push({ courseId: c.id, hash: h, items, via });
     } catch (e) { out.push({ courseId: c.id, error: String(e.message || e) }); }
   }

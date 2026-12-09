@@ -2,7 +2,7 @@
 import { load } from './src/store.js';
 import { getArchive, onLibraryChange } from './src/library.js';
 import { writeSummary, recordSemester } from './src/archive.js';
-import { fmt, esc } from './src/ai.js';
+import { fmt, esc, claudeReady } from './src/ai.js';
 import { openFile } from './src/bridge.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -27,8 +27,8 @@ function applyTheme() {
 
 function statusBar() {
   const total = A.courses.length, written = A.courses.filter((c) => c.ai).length;
-  if (busy && progress) return `<div class="status"><div class="spin" aria-hidden="true"></div><div class="grow"><b>Claude is writing your summary.</b> ${progress[0]} of ${progress[1]} parts done. Classes appear below as they finish; you can leave this tab open and keep working.<div class="bar lg" style="margin-top:8px"><i style="width:${(progress[0] / progress[1]) * 100}%;background:var(--accent)"></i></div></div></div>`;
-  if (A.status === 'nokey' || (!S.settings.apiKey && written < total)) return `<div class="status warn"><div class="grow"><b>The record of every class is below.</b> To have Claude also write a detailed summary of each class (topics in order, exams, how you did, what to keep), add a Claude API key in Settings → AI reading, then come back and click Write summary.</div><a class="btn sm" href="app.html#settings" target="_blank">Open Settings</a><button class="btn sm primary" data-act="write">Write summary</button></div>`;
+  if (busy && progress) return `<div class="status"><div class="spin" aria-hidden="true"></div><div class="grow"><b>Claude is writing your summary</b> (using your Claude subscription). ${progress[0]} of ${progress[1]} parts done. Classes appear below as they finish; you can leave this tab open and keep working.<div class="bar lg" style="margin-top:8px"><i style="width:${(progress[0] / progress[1]) * 100}%;background:var(--accent)"></i></div></div></div>`;
+  if (!claudeReady() && written < total) return `<div class="status warn"><div class="grow"><b>The record of every class is below.</b> To have Claude also write a detailed summary of each class (topics in order, exams, how you did, what to keep), check Settings → Claude, then come back and click Write summary.</div><a class="btn sm" href="app.html#settings" target="_blank">Open Settings</a><button class="btn sm primary" data-act="write">Write summary</button></div>`;
   if (A.status === 'error') return `<div class="status bad"><div class="grow"><b>The summary stopped partway (${written} of ${total} classes written).</b> ${esc(A.error)}</div><button class="btn sm primary" data-act="write">Continue writing</button></div>`;
   if (written < total) return `<div class="status"><div class="grow">${written} of ${total} classes have a written summary.</div><button class="btn sm primary" data-act="write">${written ? 'Continue writing' : 'Write summary'}</button></div>`;
   return '';
@@ -85,9 +85,9 @@ function render() {
 async function write() {
   if (busy) return;
   S = await load();
-  if (!S.settings.apiKey) { toast('Add a Claude API key in Settings → AI reading first.'); return; }
+  if (!claudeReady()) { toast('Claude isn’t reachable: see Settings → Claude.'); return; }
   busy = true; progress = [A.courses.filter((c) => c.ai).length, A.courses.length + 1]; render();
-  try { await writeSummary(S.settings.apiKey, semId, async (n, t) => { progress = [n, t]; A = await getArchive(semId); render(); }); toast('Summary written'); }
+  try { await writeSummary(semId, async (n, t) => { progress = [n, t]; A = await getArchive(semId); render(); }); toast('Summary written'); }
   catch (e) { toast('The summary stopped: ' + e.message); }
   busy = false; A = await getArchive(semId); render();
 }
@@ -123,7 +123,7 @@ document.addEventListener('click', async (e) => {
   if (act === 'rerecord') {
     if (busy) return;
     if (!confirm('Take a fresh record of this semester from the planner and have Claude write the summary again? The current summary is replaced.')) return;
-    S = await load(); A = await recordSemester(S, semId); render(); if (S.settings.apiKey) write();
+    S = await load(); A = await recordSemester(S, semId); render(); if (claudeReady()) write();
   }
 });
 $('#printBtn').addEventListener('click', () => { $$('details').forEach((d) => { d.open = true; }); window.print(); });
@@ -139,7 +139,7 @@ onLibraryChange(async () => { if (!busy) { A = await getArchive(semId); render()
   S = await load(); applyTheme();
   A = semId ? await getArchive(semId) : null;
   render();
-  if (A && q.get('write') === '1' && S.settings.apiKey && A.courses.some((c) => !c.ai)) {
+  if (A && q.get('write') === '1' && claudeReady() && A.courses.some((c) => !c.ai)) {
     history.replaceState(null, '', `?sem=${encodeURIComponent(semId)}`);
     write();
   }

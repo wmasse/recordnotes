@@ -1,10 +1,10 @@
 // End-of-semester summary. When you start a new semester, everything the planner knows about the old one is
 // written down per class (assignments, grades, exams, lectures and what was said will be on the exam, notes PDFs,
-// guides), and then, with a Claude API key, Claude writes a detailed summary of each class and of the semester.
+// guides), and then Claude (on your subscription, through Claude Code) writes a detailed summary of each class and of the semester.
 // The record is taken before the switch: RecordNotes lectures are only linked to the current semester's courses.
 import { guessCourse } from './bridge.js';
 import { getArchive, putArchive, getGuide } from './library.js';
-import { ask } from './ai.js';
+import { ask, claudeReady } from './ai.js';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const clip = (s, n) => { s = String(s || '').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
@@ -144,12 +144,12 @@ function courseText(sem, c) {
 
 let running = null;
 /** Write (or finish writing) the summary for a semester. Safe to call again after an interruption: done classes are kept. */
-export function writeSummary(apiKey, semId, onProgress = () => {}) {
+export function writeSummary(semId, onProgress = () => {}) {
   if (running && running.semId === semId) return running.p;
   const p = (async () => {
     let a = await getArchive(semId);
     if (!a) throw new Error('No record of this semester yet.');
-    if (!apiKey) { a.status = 'nokey'; await putArchive(a); return a; }
+    if (!claudeReady()) { a.status = 'nokey'; await putArchive(a); return a; }
     a.status = 'writing'; a.error = ''; await putArchive(a);
     const todo = a.courses.filter((c) => !c.ai);
     let n = a.courses.length - todo.length;
@@ -159,7 +159,7 @@ export function writeSummary(apiKey, semId, onProgress = () => {}) {
     const saveNow = () => (saving = saving.then(() => putArchive(a)));   // one record in memory, saved in order
     const worker = async () => {
       for (let c = queue.shift(); c; c = queue.shift()) {
-        c.ai = await ask(apiKey, { system: SYSTEM, content: courseText(a, c) + '\n\nWrite the record for this class.', schema: COURSE_SCHEMA, effort: 'medium', maxTokens: 32000 });
+        c.ai = await ask({ system: SYSTEM, content: courseText(a, c) + '\n\nWrite the record for this class.', schema: COURSE_SCHEMA, effort: 'medium', maxTokens: 32000 });
         await saveNow();
         onProgress(++n, a.courses.length + 1);
       }
@@ -169,7 +169,7 @@ export function writeSummary(apiKey, semId, onProgress = () => {}) {
       await saving;
       const digest = a.courses.map((c) => `${c.code} ${c.title}: ${c.ai.overview}\nPerformance: ${c.ai.performance.summary}\nAssignments: ${c.items.length}, lectures recorded: ${c.lectures.length}`).join('\n\n');
       const busy = a.courses.flatMap((c) => c.items.filter((i) => i.due).map((i) => `${i.due.slice(0, 10)} ${c.code} ${i.type} ${i.title}`)).sort().join('\n');
-      a.ai = await ask(apiKey, { system: SYSTEM, content: `SEMESTER: ${a.name} (${a.start} to ${a.end})\n\nEACH CLASS:\n${digest}\n\nEVERY DUE DATE, IN ORDER:\n${busy}\n\nWrite the record for the semester as a whole.`, schema: SEM_SCHEMA, effort: 'medium', maxTokens: 16000 });
+      a.ai = await ask({ system: SYSTEM, content: `SEMESTER: ${a.name} (${a.start} to ${a.end})\n\nEACH CLASS:\n${digest}\n\nEVERY DUE DATE, IN ORDER:\n${busy}\n\nWrite the record for the semester as a whole.`, schema: SEM_SCHEMA, effort: 'medium', maxTokens: 16000 });
       a.status = 'done';
       await putArchive(a);
       onProgress(a.courses.length + 1, a.courses.length + 1);

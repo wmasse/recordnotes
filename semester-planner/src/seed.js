@@ -36,7 +36,7 @@ export function seedState() {
       moodleBase: 'https://wesmoodle.wesleyan.edu',
       checkEveryMin: 60,
       readHandouts: true, readAnnouncements: true, flagSuspicious: true, checkSheets: true,
-      apiKey: '',
+      claudeSites: true,
       remind: [1440, 120], morningSummary: true, morningTime: '08:00', remindClasses: false, remindGym: true,
       quietStart: '23:00', quietEnd: '08:00',
       weekStart: 0, studyStart: '19:00', studyEnd: '22:00',

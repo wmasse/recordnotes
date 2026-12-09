@@ -1,5 +1,6 @@
 import { load, save, erase, onExternalChange, uid, isExtension } from './src/store.js';
-import { runSync, fetchMoodle, wesmapsLookup, termCode, testApiKey, courseCode } from './src/sync.js';
+import { runSync, fetchMoodle, wesmapsLookup, termCode, courseCode } from './src/sync.js';
+import { subscriptionStatus, SIGNIN_HELP } from './src/ai.js';
 import { buildICS } from './src/ics.js';
 import { linkMap, lecturesFor, pdfsFor, missedClasses, launchFor, openNotes, openFile, revealFile, guessCourse, lectureHelp } from './src/bridge.js';
 import { guideIndex, archiveIndex, onLibraryChange } from './src/library.js';
@@ -12,7 +13,7 @@ import {
 // ---------------------------------------------------------------- state
 let S = null;
 let lastJSON = '';
-const ui = { guides: {}, archives: {}, calMode: 'week', calAnchor: startOfDay(new Date()), monthAnchor: new Date(), asg: { course: 'all', status: 'open', q: '' }, todoAdd: false };
+const ui = { guides: {}, archives: {}, claude: null, calMode: 'week', calAnchor: startOfDay(new Date()), monthAnchor: new Date(), asg: { course: 'all', status: 'open', q: '' }, todoAdd: false };
 const ROUTES = [['dashboard', 'Dashboard'], ['calendar', 'Calendar'], ['assignments', 'Assignments'], ['todo', 'To-do'], ['classes', 'Classes'], ['gym', 'Gym'], ['grades', 'Grades'], ['settings', 'Settings']];
 const TYPES = ['assignment', 'reading', 'quiz', 'exam', 'project', 'paper', 'post', 'signup'];
 const PALETTE = ['#2B59C3', '#0E8A7B', '#6A4FE0', '#C42D45', '#C2700F', '#7A5C2E', '#9A3B8F', '#4B5875'];
@@ -247,6 +248,16 @@ function itemRow(it, { showCourse = true } = {}) {
 }
 
 // The step-by-step guide for an assignment (guide.html): "Make guide" until there is one, then its progress.
+function claudeLine() {
+  const c = ui.claude;
+  if (!c) return 'Not checked yet';
+  if (c.checking) return 'Checking…';
+  if (c.error) return esc(c.error);
+  if (!c.installed) return 'Claude Code isn’t installed. Get it at claude.com/claude-code';
+  if (!c.signedIn) return `Not signed in. ${esc(SIGNIN_HELP)}`;
+  return '<span style="color:var(--ok, #2e7d32)">Connected</span>';
+}
+
 function guideBtn(it) {
   const g = ui.guides[it.id];
   if (g && g.built) return `<button class="btn sm guide-btn has" data-act="openGuide" data-id="${it.id}" title="Open the step-by-step guide">Guide ${g.done}/${g.steps}</button>`;
@@ -689,7 +700,7 @@ VIEWS.settings = () => {
   return `
   <div class="page-head"><div><div class="eyebrow">Everything stays in this browser</div><h1>Settings</h1></div></div>
   <div class="settings">
-    <nav class="snav" aria-label="Settings sections">${[['sources', 'Sources and sync'], ['ai', 'AI reading'], ['semesters', 'Semesters'], ['planner', 'Planner'], ...(isExtension && chrome.runtime.sendNativeMessage ? [['recordnotes', 'RecordNotes']] : []), ['reminders', 'Reminders'], ['appearance', 'Appearance'], ['data', 'Privacy and data']].map(([k, l]) => `<a href="#settings" data-act="scrollTo" data-id="s-${k}">${l}</a>`).join('')}</nav>
+    <nav class="snav" aria-label="Settings sections">${[['sources', 'Sources and sync'], ['claude', 'Claude'], ['semesters', 'Semesters'], ['planner', 'Planner'], ...(isExtension && chrome.runtime.sendNativeMessage ? [['recordnotes', 'RecordNotes']] : []), ['reminders', 'Reminders'], ['appearance', 'Appearance'], ['data', 'Privacy and data']].map(([k, l]) => `<a href="#settings" data-act="scrollTo" data-id="s-${k}">${l}</a>`).join('')}</nav>
     <div style="display:flex;flex-direction:column;gap:14px">
     ${sec('sources', 'Sources and sync', `
       ${row('Moodle', `Uses your normal browser sign-in. Your Moodle password is never stored. Status: <b>${sy.status === 'signin' ? 'needs sign-in' : sy.status === 'error' ? 'problem' : sy.last ? 'connected' : 'not checked yet'}</b>${sy.last ? `, last checked ${fmtDate(new Date(sy.last))} ${fmtTime(new Date(sy.last))}` : ''}.`, `<input type="url" value="${esc(st.moodleBase)}" data-set="settings.moodleBase" style="width:260px" aria-label="Moodle address"><button class="btn" data-act="sync">Sync now</button>`)}
@@ -701,8 +712,9 @@ VIEWS.settings = () => {
       ${row('Your first name', 'Used in the greeting.', `<input type="text" value="${esc(S.profile.name)}" data-set="profile.name" style="width:150px" aria-label="First name">`)}
       ${sy.log && sy.log.length ? `<div class="group-h"><span>Recent sync activity</span></div><div class="list">${sy.log.slice(0, 8).map((l) => `<div class="li"><span class="meta mono" style="width:120px">${fmtDate(new Date(l.at))} ${fmtTime(new Date(l.at))}</span><span class="grow">${esc(l.t)}</span></div>`).join('')}</div>` : ''}
     `)}
-    ${sec('ai', 'AI reading (optional)', `
-      ${row('Claude API key', 'Optional. With a key, Claude reads each course website and pulls out due dates and steps exactly. Without one, the app scans pages for dates and asks you to review what it finds. The key stays in this browser and is sent only to Anthropic. Each check costs a few cents at most, and only pages that changed are re-read.', `<input type="password" value="${esc(st.apiKey)}" data-set="settings.apiKey" placeholder="sk-ant-…" style="width:240px" aria-label="Claude API key" autocomplete="off"><button class="btn" data-act="testKey">Test</button>`)}
+    ${sec('claude', 'Claude', `
+      ${row('Your Claude subscription', 'Guides, semester summaries and course-site reading run on your Claude plan through Claude Code on this Mac. No API key and nothing extra to pay; it counts toward your plan’s usage limits.', `<span class="meta">${claudeLine()}</span><button class="btn sm" data-act="checkClaude">Check</button>`)}
+      ${row('Read course websites with Claude', 'Claude pulls exact due dates and steps from each course site. Only pages that changed are re-read. Off, or when Claude can’t be reached, the app scans pages for dates and asks you to review what it finds.', tog('settings.claudeSites'))}
     `)}
     ${sec('semesters', 'Semesters', `
       ${S.semesters.map((s2) => row(`${esc(s2.name)} ${s2.id === S.currentSemester ? '<span class="pill new">Current</span>' : s2.archived ? '<span class="pill muted">Past</span>' : ''}`, `${fmtDate(parseYmd(s2.start), { year: true })} to ${fmtDate(parseYmd(s2.end), { year: true })} · ${S.courses.filter((c) => c.semester === s2.id).length} courses, ${S.items.filter((i) => S.courses.some((c) => c.id === i.courseId && c.semester === s2.id)).length} items`, `${ui.archives[s2.id] ? `<button class="btn sm" data-act="openSummary" data-id="${s2.id}">Summary</button>` : `<button class="btn sm" data-act="makeSummary" data-id="${s2.id}" title="Write a summary of every class: notes, work, exams and grades">Make summary</button>`}<button class="btn sm" data-act="viewSem" data-id="${s2.id}">View</button>${s2.id !== S.currentSemester ? `<button class="btn sm danger" data-act="delSem" data-id="${s2.id}">Delete</button>` : ''}`)).join('')}
@@ -877,7 +889,7 @@ function semesterDialog() {
         <label class="field">Last day of finals<input type="date" name="end" value="${guess.end}" required></label>
       </div>
       <div class="card-sub">Check these against the academic calendar. You can add breaks on the Classes page afterwards.</div>
-      <div class="card-sub" style="background:var(--accent-soft);color:var(--ink);padding:10px 12px;border-radius:8px"><b>${esc(cur.name)} gets a summary.</b> Before switching, the planner records every class: lecture notes from RecordNotes, assignments, exams, grades and guides. ${S.settings.apiKey ? 'Claude then writes a detailed summary of each class in a new tab.' : 'Add a Claude API key in Settings → AI reading to also have Claude write it up.'} You’ll find it under Settings → Semesters.</div>
+      <div class="card-sub" style="background:var(--accent-soft);color:var(--ink);padding:10px 12px;border-radius:8px"><b>${esc(cur.name)} gets a summary.</b> Before switching, the planner records every class: lecture notes from RecordNotes, assignments, exams, grades and guides. Claude then writes a detailed summary of each class in a new tab, on your Claude subscription. You’ll find it under Settings → Semesters.</div>
       <div><div class="group-h" style="padding-top:0"><span>Moodle courses</span><button type="button" class="btn sm" data-act="findMoodle">Find my Moodle courses</button></div><div class="list" id="mcourses"><div class="empty">Click Find my Moodle courses. Courses usually appear on Moodle a week or two before classes start, and sync adds any that show up later.</div></div></div>
       <label class="field">Courses that aren’t on Moodle (one per line: code | name | website)<textarea name="extra" rows="3" placeholder="COMP 211 | Computer Science I | https://…"></textarea></label>
       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="times" checked> Look up class times on WesMaps</label>
@@ -1045,7 +1057,7 @@ const ACT = {
     } catch (e) { box.innerHTML = `<div class="empty">Couldn’t reach Moodle: ${esc(e.message)}</div>`; }
     el.disabled = false;
   },
-  testKey: async () => { try { await testApiKey(S.settings.apiKey); toast('Key works. Course sites will be read by Claude on the next sync.'); } catch (e) { toast('Key didn’t work: ' + e.message); } },
+  checkClaude: async (el) => { el.disabled = true; ui.claude = { checking: true }; render(); ui.claude = await subscriptionStatus(); render(); toast(ui.claude.signedIn ? 'Claude is connected to your subscription.' : 'Claude isn’t connected yet: see Settings → Claude.'); },
   testNotify: () => { if (isExtension) chrome.runtime.sendMessage({ type: 'testNotify' }); else toast('Notifications work once installed as a Chrome extension.'); },
   exportJson: () => download(`semester-planner-backup-${ymd(new Date())}.json`, JSON.stringify(S, null, 2), 'application/json'),
   eraseAll: () => confirmDialog('Erase all data?', 'This deletes every semester, assignment, to-do and workout from this browser. Export a backup first if you might want it back.', 'Erase everything', async () => { await erase(); S = await load(); lastJSON = JSON.stringify(S); location.hash = '#dashboard'; render(); })

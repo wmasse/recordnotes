@@ -9,6 +9,8 @@
 // and it lists the PDFs the filer made in ~/Desktop/School/<Class>/Notes.
 //
 // Requests: {op: "ping" | "get" | "putPlanner" | "putNotebook" | "open" | "launch" | "takePending" | "imports" | "doneImport", ...}
+// and "claude" (planner only, over a connectNative port): runs Claude Code (`claude -p`) on your Claude subscription
+// and streams the answer back as several messages. See runClaude below.
 // Testing overrides: RN_SUPPORT, RN_SCHOOL.
 import Foundation
 
@@ -36,7 +38,9 @@ func readMessage() -> Any? {
     return try? JSONSerialization.jsonObject(with: body)
 }
 
+let writeLock = NSLock()
 func writeMessage(_ obj: Any) {
+    writeLock.lock(); defer { writeLock.unlock() }
     var data = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{\"ok\":false}".utf8)
     if data.count > maxReply { data = Data("{\"ok\":false,\"error\":\"reply too large\"}".utf8) }
     var n = UInt32(data.count)
@@ -212,8 +216,145 @@ func handle(_ req: [String: Any]) -> [String: Any] {
     }
 }
 
+// MARK: - Claude, on your Claude subscription (through Claude Code)
+// The planner's guides, semester summaries and course-site reading. The request carries what the Claude API would get
+// (system prompt, content blocks with PDFs and images, JSON schema, effort); Claude Code sends the same thing to the
+// same model, signed in with your Claude account instead of a paid API key. Replies stream back:
+//   {type: "delta", text}  (answer text as it's written; for JSON answers, the JSON so far)
+//   {type: "done", text, json?} | {type: "error", code: "signin" | "noclaude" | "limit" | "failed", error}
+// The planner sends {op: "cancel"} or closes the port to stop it.
+
+let bridgeExtensionId = "mimhnpomnofpmncjdodbbmdjdghglpek"   // the RecordNotes Bridge extension (notebook): it may not run Claude
+let callerOrigin = CommandLine.arguments.dropFirst().first { $0.hasPrefix("chrome-extension://") } ?? ""
+
+func findClaude() -> String? {
+    let h = home.path
+    let cands = [env["RN_CLAUDE"], "\(h)/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude", "\(h)/.claude/local/claude", "\(h)/.npm-global/bin/claude"]
+    return cands.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0) }
+}
+
+/// Environment for Claude Code: a usable PATH, and no API key, so it always uses your subscription (never paid usage).
+func claudeEnv(maxTokens: Int = 0) -> [String: String] {
+    var e = env
+    if maxTokens > 0 { e["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = String(min(maxTokens, 128000)) }
+    for k in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"] { e.removeValue(forKey: k) }
+    e["PATH"] = "\(home.path)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    return e
+}
+
+func errorCode(_ text: String) -> String {
+    let t = text.lowercased()
+    if t.contains("authenticate") || t.contains("not logged in") || t.contains("login") || t.contains("oauth") || t.contains("sign in") { return "signin" }
+    if t.contains("usage limit") || t.contains("rate limit") || t.contains("limit reached") || t.contains("hit your limit") { return "limit" }
+    return "failed"
+}
+
+/// Is Claude Code installed and signed in to a Claude account?
+func claudeStatus() -> [String: Any] {
+    guard let bin = findClaude() else { return ["ok": true, "installed": false, "signedIn": false] }
+    let p = Process(); p.executableURL = URL(fileURLWithPath: bin); p.arguments = ["auth", "status"]
+    p.environment = claudeEnv()
+    let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return ["ok": true, "installed": true, "signedIn": false] }
+    let data = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+    let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    let method = j["authMethod"] as? String ?? ""
+    // Signed in with a Claude account (subscription), not Console API billing.
+    return ["ok": true, "installed": true, "signedIn": (j["loggedIn"] as? Bool ?? false) && !method.lowercased().contains("console") && !method.lowercased().contains("api"), "method": method]
+}
+
+func runClaude(_ req: [String: Any]) {
+    guard !callerOrigin.contains(bridgeExtensionId) else { writeMessage(["type": "error", "code": "failed", "error": "not allowed"]); return }
+    guard let bin = findClaude() else { writeMessage(["type": "error", "code": "noclaude", "error": "Claude Code isn't installed on this Mac."]); return }
+    let efforts: Set<String> = ["low", "medium", "high", "xhigh", "max"]
+    let effort = (req["effort"] as? String).flatMap { efforts.contains($0) ? $0 : nil } ?? "medium"
+    let model = (req["model"] as? String).flatMap { $0.range(of: "^claude-[a-z0-9.-]{1,40}$", options: .regularExpression) != nil ? $0 : nil } ?? "claude-opus-5-5"
+    var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
+                "--model", model, "--effort", effort, "--tools", "", "--safe-mode", "--strict-mcp-config",
+                "--no-session-persistence", "--disable-slash-commands", "--system-prompt", req["system"] as? String ?? ""]
+    if let schema = req["schema"], JSONSerialization.isValidJSONObject(schema), let d = try? JSONSerialization.data(withJSONObject: schema) {
+        args += ["--json-schema", String(decoding: d, as: UTF8.self)]
+    }
+    let content: Any = req["content"] ?? ""
+    guard let line = try? JSONSerialization.data(withJSONObject: ["type": "user", "message": ["role": "user", "content": content]]) else {
+        writeMessage(["type": "error", "code": "failed", "error": "bad request"]); return
+    }
+    // An empty folder to run in, so nothing of any project is picked up.
+    let work = FileManager.default.temporaryDirectory.appendingPathComponent("rn-claude-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: work) }
+
+    let p = Process(); p.executableURL = URL(fileURLWithPath: bin); p.arguments = args
+    p.currentDirectoryURL = work; p.environment = claudeEnv(maxTokens: req["maxTokens"] as? Int ?? 32000)
+    let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
+    p.standardInput = inPipe; p.standardOutput = outPipe; p.standardError = errPipe
+    do { try p.run() } catch { writeMessage(["type": "error", "code": "failed", "error": "Couldn't start Claude Code: \(error.localizedDescription)"]); return }
+    inPipe.fileHandleForWriting.write(line); inPipe.fileHandleForWriting.write(Data("\n".utf8))
+    try? inPipe.fileHandleForWriting.close()
+
+    // The planner closed the port (tab closed) or asked to cancel: stop Claude Code and quit.
+    Thread.detachNewThread {
+        while let m = readMessage() as? [String: Any] { if m["op"] as? String == "cancel" { break } }
+        if p.isRunning {
+            p.terminate()
+            for _ in 0..<30 where p.isRunning { usleep(100_000) }
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        }
+        exit(0)
+    }
+    var errTail = Data()
+    Thread.detachNewThread { while true { let d = errPipe.fileHandleForReading.availableData; if d.isEmpty { break }; errTail.append(d); if errTail.count > 8000 { errTail = errTail.suffix(4000) } } }
+
+    var buf = Data(), pending = "", last = Date(), finished = false
+    func flush(force: Bool = false) {
+        guard !pending.isEmpty, force || Date().timeIntervalSince(last) > 0.25 else { return }
+        writeMessage(["type": "delta", "text": pending]); pending = ""; last = Date()
+    }
+    let out = outPipe.fileHandleForReading
+    while !finished {
+        let d = out.availableData
+        if d.isEmpty { break }
+        buf.append(d)
+        while let nl = buf.firstIndex(of: 0x0A) {
+            let lineData = buf[buf.startIndex..<nl]; buf = Data(buf[buf.index(after: nl)...])
+            guard let ev = (try? JSONSerialization.jsonObject(with: lineData)) as? [String: Any] else { continue }
+            switch ev["type"] as? String {
+            case "stream_event":
+                guard let e = ev["event"] as? [String: Any], e["type"] as? String == "content_block_delta", let delta = e["delta"] as? [String: Any] else { break }
+                if let t = delta["text"] as? String, delta["type"] as? String == "text_delta" { pending += t }
+                else if let t = delta["partial_json"] as? String { pending += t }
+                flush()
+            case "result":
+                flush(force: true)
+                let text = ev["result"] as? String ?? ""
+                if ev["is_error"] as? Bool == true || (ev["subtype"] as? String ?? "success") != "success" {
+                    let msg = text.isEmpty ? (ev["subtype"] as? String ?? "Claude Code stopped") : text
+                    writeMessage(["type": "error", "code": errorCode(msg), "error": msg])
+                } else {
+                    // A JSON answer comes back parsed, without repeating it as text, so a long guide stays under Chrome's 1 MB reply limit.
+                    var done: [String: Any] = ["type": "done"]
+                    if let so = ev["structured_output"], !(so is NSNull) { done["json"] = so } else { done["text"] = text }
+                    writeMessage(done)
+                }
+                finished = true
+            default: break
+            }
+        }
+    }
+    p.waitUntilExit()
+    if !finished {
+        flush(force: true)
+        let tail = String(decoding: errTail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        writeMessage(["type": "error", "code": errorCode(tail), "error": tail.isEmpty ? "Claude Code stopped without an answer." : String(tail.suffix(600))])
+    }
+}
+
 if let req = readMessage() as? [String: Any] {
-    writeMessage(handle(req))
+    switch req["op"] as? String {
+    case "claude": runClaude(req)
+    case "claudeStatus": writeMessage(claudeStatus())
+    default: writeMessage(handle(req))
+    }
 } else {
     writeMessage(["ok": false, "error": "bad request"])
 }
