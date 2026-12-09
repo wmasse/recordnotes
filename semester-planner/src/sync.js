@@ -135,7 +135,7 @@ export function applyMoodle(state, data, log) {
       it = { id: uid(), courseId: course.id, type: TYPE[ev.modulename] || 'assignment', title, due: due.toISOString(), done: false, steps: [], details: '', isNew: true };
       state.items.push(it);
       log.push(`New in ${course.code}: ${title}`);
-    } else if (it.due && Math.abs(new Date(it.due) - due) > 60000 && it.key) {
+    } else if (it.due && Math.abs(new Date(it.due) - due) > 60000 && it.key && !it.dueMine) {   // dueMine: you moved it on the calendar
       log.push(`Due date changed in ${course.code}: ${it.title}`);
       it.due = due.toISOString();
     }
@@ -241,7 +241,7 @@ function applySites(state, results, log) {
       const key = `w:${c.id}:${norm(x.title).slice(0, 60)}`;
       const exists = state.items.find((i) => i.courseId === c.id && (i.key === key || norm(i.title) === norm(x.title) || (x.due && i.due && Math.abs(new Date(i.due) - new Date(x.due)) < 60000)))
         || state.inbox.find((i) => i.key === key);
-      if (exists) { if (exists.key === key && x.due && exists.due !== x.due && r.via === 'claude') { exists.due = x.due; log.push(`Due date changed in ${c.code}: ${exists.title}`); } continue; }
+      if (exists) { if (exists.key === key && x.due && exists.due !== x.due && r.via === 'claude' && !exists.dueMine) { exists.due = x.due; log.push(`Due date changed in ${c.code}: ${exists.title}`); } continue; }
       const item = { id: uid(), key, courseId: c.id, type: x.type, title: x.title, due: x.due || '', done: false, details: x.details || '', weight: x.weight_percent || undefined,
         steps: (x.steps || []).map((t) => ({ text: t, done: false })), url: c.url, isNew: true };
       if (r.via === 'claude') state.items.push(item); else state.inbox.push(item);

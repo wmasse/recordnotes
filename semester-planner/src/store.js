@@ -36,6 +36,8 @@ export function onExternalChange(cb) {
 function migrate(s) {
   s.version ??= 1;
   s.todos ??= [];
+  s.events ??= [];   // your own calendar events
+  s.moved ??= {};    // one-time moves and skips of classes, gym sessions and events
   s.inbox ??= [];
   if (s.settings) { s.settings.claudeSites ??= true; delete s.settings.apiKey; }   // Claude runs on your subscription only now
   s.sentReminders ??= {};

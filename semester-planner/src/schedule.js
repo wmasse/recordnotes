@@ -52,21 +52,60 @@ export function classDay(sem, date) {
   return k >= sem.start && k <= (sem.classesEnd || sem.end) && !inBreak(sem, date);
 }
 
-// Every calendar event between two dates (inclusive of from, exclusive of to).
+// Does one of your own events happen on this day? (before any one-time move)
+export function occursOn(e, d) {
+  const k = ymd(d);
+  if (k < e.date || (e.until && k > e.until)) return false;
+  const r = e.repeat || '';
+  if (!r) return k === e.date;
+  if (r === 'daily') return true;
+  if (r === 'weekdays') return d.getDay() >= 1 && d.getDay() <= 5;
+  if (r === 'weekly') return d.getDay() === parseYmd(e.date).getDay();
+  if (r === 'monthly') return d.getDate() === parseYmd(e.date).getDate();
+  return false;
+}
+
+// Every calendar event between two dates (inclusive of from's day, exclusive of to).
+// state.events are your own events; state.moved holds one-time changes, keyed by occurrence:
+//   moved[key] = { date, start, dur, title?, sub? } moves or renames one class, gym session or event; { cancel: true } skips it.
+// opts.cancelled: also return skipped occurrences (marked cancelled) so the calendar can offer to put them back.
 export function eventsBetween(state, sem, from, to, opts = {}) {
   const out = [];
   const courses = state.courses.filter((c) => c.semester === sem.id);
   const byId = Object.fromEntries(courses.map((c) => [c.id, c]));
-  for (let d = startOfDay(from); d < to; d = addDays(d, 1)) {
+  const moved = state.moved || {};
+  const day0 = ymd(from);
+  const inRange = (d) => ymd(d) >= day0 && startOfDay(d) < to;
+  const place = (ev) => {
+    const m = moved[ev.key];
+    if (!m) { if (inRange(ev.start)) out.push(ev); return; }
+    if (m.cancel) { if (opts.cancelled && inRange(ev.start)) out.push({ ...ev, cancelled: true }); return; }
+    const s = m.start ? atTime(parseYmd(m.date || ev.occ), m.start) : startOfDay(parseYmd(m.date || ev.occ));
+    const dur = m.dur ?? (ev.end - ev.start) / 60000;
+    const x = { ...ev, start: s, end: new Date(+s + dur * 60000), moved: true };
+    if (m.title) x.title = m.title;
+    if (m.sub != null) x.sub = m.sub;
+    if (inRange(x.start)) out.push(x);
+  };
+  // Look a week either side so a class moved into this range from outside it still shows.
+  for (let d = addDays(startOfDay(from), -7); d < addDays(to, 7); d = addDays(d, 1)) {
     const dow = d.getDay();
+    const k = ymd(d);
     if (opts.classes !== false && classDay(sem, d)) {
-      for (const c of courses) for (const m of c.meetings || []) {
-        if (m.days.includes(dow)) out.push({ kind: 'class', start: atTime(d, m.start), end: atTime(d, m.end), title: c.code, sub: m.room || '', color: c.color, courseId: c.id });
+      for (const c of courses) (c.meetings || []).forEach((m, mi) => {
+        if (m.days.includes(dow)) place({ kind: 'class', start: atTime(d, m.start), end: atTime(d, m.end), title: c.code, sub: m.room || '', color: c.color, courseId: c.id, mi, occ: k, key: `class:${c.id}:${k}:${m.start}` });
+      });
+    }
+    if (opts.gym !== false && k >= sem.start && k <= sem.end) {
+      for (const g of state.gym.plan) {
+        if (g.day === dow) { const s = atTime(d, g.time); place({ kind: 'gym', start: s, end: new Date(+s + g.duration * 60000), title: `Gym · ${g.workout}`, sub: '', color: 'var(--gym)', planId: g.id, occ: k, key: `gym:${g.id}:${k}` }); }
       }
     }
-    if (opts.gym !== false && ymd(d) >= sem.start && ymd(d) <= sem.end) {
-      for (const g of state.gym.plan) {
-        if (g.day === dow) { const s = atTime(d, g.time); out.push({ kind: 'gym', start: s, end: new Date(+s + g.duration * 60000), title: `Gym · ${g.workout}`, sub: '', color: 'var(--gym)', planId: g.id }); }
+    if (opts.events !== false) {
+      for (const e of state.events || []) {
+        if (!occursOn(e, d)) continue;
+        const s = e.start ? atTime(d, e.start) : startOfDay(d);
+        place({ kind: 'event', start: s, end: e.start ? new Date(+s + (e.dur || 60) * 60000) : addDays(s, 1), allDay: !e.start, title: e.title || 'Event', sub: e.where || '', color: e.color || '', eventId: e.id, repeat: !!e.repeat, remind: e.remind ?? 10, occ: k, key: `event:${e.id}:${k}` });
       }
     }
   }
@@ -74,14 +113,14 @@ export function eventsBetween(state, sem, from, to, opts = {}) {
     for (const it of state.items) {
       if (!it.due || !byId[it.courseId]) continue;
       const d = new Date(it.due);
-      if (d >= from && d < to) out.push({ kind: 'due', start: d, end: d, title: it.title, sub: byId[it.courseId].code, color: byId[it.courseId].color, itemId: it.id, done: it.done });
+      if (d >= from && d < to) out.push({ kind: 'due', start: d, end: d, title: it.title, sub: byId[it.courseId].code, color: byId[it.courseId].color, itemId: it.id, courseId: it.courseId, done: it.done, key: `due:${it.id}` });
     }
   }
   if (opts.todos !== false) {
     for (const t of state.todos) {
       if (!t.due) continue;
       const d = parseYmd(t.due);
-      if (d >= startOfDay(from) && d < to) out.push({ kind: 'todo', start: d, end: d, allDay: true, title: t.text, color: 'var(--muted)', todoId: t.id, done: t.done });
+      if (d >= startOfDay(from) && d < to) out.push({ kind: 'todo', start: d, end: d, allDay: true, title: t.text, color: 'var(--muted)', todoId: t.id, done: t.done, key: `todo:${t.id}` });
     }
   }
   return out.sort((a, b) => a.start - b.start);

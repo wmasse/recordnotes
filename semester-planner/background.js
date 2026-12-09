@@ -124,7 +124,9 @@ async function remind() {
         mark(k);
       }
     }
-    const upcoming = eventsBetween(state, sem, now, new Date(+now + 40 * 60000), { due: false, todos: false });
+    // Look far enough ahead for the longest reminder on your own events (up to a day).
+    const ahead = Math.max(40, ...(state.events || []).map((e) => (e.remind ?? 10) + 1));
+    const upcoming = eventsBetween(state, sem, now, new Date(+now + ahead * 60000), { due: false, todos: false });
     // RecordNotes: open it as a linked class starts (if you turned that on), and point out classes with no notes.
     const rnOn = state.rn && state.rn.status === 'ok';
     const linked = new Set(rnOn ? Object.values(linkMap(state)).filter(Boolean) : []);
@@ -154,6 +156,10 @@ async function remind() {
         else notify('class', `${ev.title} at ${fmtTime(ev.start)}`, ev.sub || 'Class soon');
         mark(k);
       }
+      if (ev.kind === 'event' && !ev.allDay && ev.remind >= 0 && lead <= ev.remind && lead > -1) {
+        const when = lead < 1 ? 'Now' : `At ${fmtTime(ev.start)}`;
+        notify('event', ev.title, [when, ev.sub].filter(Boolean).join(' · ')); mark(k);
+      }
       if (ev.kind === 'gym' && s.remindGym && lead <= 30) { notify('gym', `${ev.title} at ${fmtTime(ev.start)}`, (state.gym.templates[ev.title.replace('Gym · ', '')] || []).slice(0, 3).join(', ')); mark(k); }
     }
   }
@@ -166,6 +172,8 @@ async function remind() {
       const due = today.filter((e) => e.kind === 'due' && !e.done).length;
       const cls = today.filter((e) => e.kind === 'class').map((e) => `${e.title} ${fmtTime(e.start)}`);
       const gym = today.find((e) => e.kind === 'gym');
+      const mine = today.filter((e) => e.kind === 'event').map((e) => e.allDay ? e.title : `${e.title} ${fmtTime(e.start)}`);
+      if (mine.length) cls.push(...mine);
       notify('morning', `Today: ${due} due, ${cls.length} class${cls.length === 1 ? '' : 'es'}`, [cls.join(', '), gym ? `${gym.title} ${fmtTime(gym.start)}` : ''].filter(Boolean).join(' · ') || 'Nothing scheduled');
       mark(k);
     }
